@@ -1,0 +1,326 @@
+-- Esquema de la tienda CanCat. SQLite (node:sqlite). Montos en centavos (ARS).
+PRAGMA foreign_keys = ON;
+
+-- Versiones de los parámetros de asignación y puntuación (auditable: nunca se pisa una versión).
+CREATE TABLE IF NOT EXISTS config_versions (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  data_json   TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  created_by  TEXT NOT NULL,
+  note        TEXT,
+  active      INTEGER NOT NULL DEFAULT 0
+);
+
+-- Códigos postales con centroide aproximado (para medir cercanía).
+CREATE TABLE IF NOT EXISTS postal_codes (
+  code      TEXT PRIMARY KEY,
+  locality  TEXT NOT NULL,
+  lat       REAL NOT NULL,
+  lng       REAL NOT NULL
+);
+
+-- Comercios asociados: datos legales, operación y programa.
+CREATE TABLE IF NOT EXISTS merchants (
+  id                    TEXT PRIMARY KEY,
+  is_demo               INTEGER NOT NULL DEFAULT 0,
+  trade_name            TEXT NOT NULL,
+  legal_name            TEXT NOT NULL,
+  cuit                  TEXT NOT NULL,
+  iva_condition         TEXT NOT NULL,
+  legal_address         TEXT NOT NULL,
+  contact_email         TEXT NOT NULL,
+  contact_phone         TEXT NOT NULL,
+  status                TEXT NOT NULL CHECK (status IN ('pendiente_alta','activo','suspendido','baja')),
+  lat                   REAL NOT NULL,
+  lng                   REAL NOT NULL,
+  coverage_radius_km    REAL NOT NULL,
+  offers_delivery       INTEGER NOT NULL DEFAULT 1,
+  offers_pickup         INTEGER NOT NULL DEFAULT 1,
+  pickup_address        TEXT,
+  shipping_cost_cents   INTEGER NOT NULL,
+  delivery_days_min     INTEGER NOT NULL,
+  delivery_days_max     INTEGER NOT NULL,
+  pickup_ready_hours    INTEGER NOT NULL,
+  daily_capacity        INTEGER NOT NULL,
+  -- Programa mayorista: solo para beneficios/categorías. NO es insumo de la asignación.
+  wholesale_tier        TEXT,
+  wholesale_volume_12m_cents INTEGER NOT NULL DEFAULT 0,
+  created_at            TEXT NOT NULL,
+  updated_at            TEXT NOT NULL
+);
+
+-- Cobertura explícita por código postal.
+CREATE TABLE IF NOT EXISTS merchant_coverage (
+  merchant_id  TEXT NOT NULL REFERENCES merchants(id),
+  postal_code  TEXT NOT NULL,
+  PRIMARY KEY (merchant_id, postal_code)
+);
+
+-- Cumplimiento de estándares objetivos (capacitación y auditoría de marca).
+CREATE TABLE IF NOT EXISTS merchant_compliance (
+  merchant_id             TEXT PRIMARY KEY REFERENCES merchants(id),
+  trainings_required      INTEGER NOT NULL,
+  trainings_completed     INTEGER NOT NULL,
+  brand_audit_items_total INTEGER NOT NULL,
+  brand_audit_items_passed INTEGER NOT NULL,
+  audited_at              TEXT,
+  evidence_note           TEXT
+);
+
+-- Historial de desempeño previo a la tienda (en la demo: simulado, marcado is_demo).
+CREATE TABLE IF NOT EXISTS merchant_metric_history (
+  id                        INTEGER PRIMARY KEY AUTOINCREMENT,
+  merchant_id               TEXT NOT NULL REFERENCES merchants(id),
+  period_start              TEXT NOT NULL,
+  period_end                TEXT NOT NULL,
+  is_demo                   INTEGER NOT NULL DEFAULT 0,
+  offers                    INTEGER NOT NULL DEFAULT 0,
+  accepted_in_time          INTEGER NOT NULL DEFAULT 0,
+  stock_failures            INTEGER NOT NULL DEFAULT 0,
+  fulfilled                 INTEGER NOT NULL DEFAULT 0,
+  fulfilled_on_time         INTEGER NOT NULL DEFAULT 0,
+  attributable_incidents    INTEGER NOT NULL DEFAULT 0,
+  tickets                   INTEGER NOT NULL DEFAULT 0,
+  tickets_resolved_in_sla   INTEGER NOT NULL DEFAULT 0,
+  inventory_days            INTEGER NOT NULL DEFAULT 0,
+  inventory_days_fresh      INTEGER NOT NULL DEFAULT 0
+);
+
+-- Catálogo publicado por CanCat.
+CREATE TABLE IF NOT EXISTS products (
+  id            TEXT PRIMARY KEY,
+  sku           TEXT NOT NULL UNIQUE,
+  name          TEXT NOT NULL,
+  description   TEXT NOT NULL,
+  species       TEXT NOT NULL,
+  presentation  TEXT NOT NULL,
+  price_cents   INTEGER NOT NULL,
+  warranty      TEXT NOT NULL,
+  active        INTEGER NOT NULL DEFAULT 1
+);
+
+-- Inventario por comercio. No se guarda el precio de reventa: no es insumo de la asignación.
+CREATE TABLE IF NOT EXISTS merchant_inventory (
+  merchant_id  TEXT NOT NULL REFERENCES merchants(id),
+  product_id   TEXT NOT NULL REFERENCES products(id),
+  quantity     INTEGER NOT NULL CHECK (quantity >= 0),
+  offered      INTEGER NOT NULL DEFAULT 1,
+  updated_at   TEXT NOT NULL,
+  PRIMARY KEY (merchant_id, product_id)
+);
+
+-- Carritos anónimos.
+CREATE TABLE IF NOT EXISTS carts (
+  id          TEXT PRIMARY KEY,
+  created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cart_items (
+  cart_id     TEXT NOT NULL REFERENCES carts(id),
+  product_id  TEXT NOT NULL REFERENCES products(id),
+  quantity    INTEGER NOT NULL CHECK (quantity > 0),
+  PRIMARY KEY (cart_id, product_id)
+);
+
+-- Pedidos. Estados explícitos (ver src/domain/states.ts).
+CREATE TABLE IF NOT EXISTS orders (
+  id                    TEXT PRIMARY KEY,
+  public_code           TEXT NOT NULL UNIQUE,
+  access_token          TEXT NOT NULL,
+  status                TEXT NOT NULL,
+  cancel_reason         TEXT,
+  postal_code           TEXT NOT NULL,
+  locality              TEXT,
+  delivery_method       TEXT NOT NULL CHECK (delivery_method IN ('envio','retiro')),
+  assigned_merchant_id  TEXT REFERENCES merchants(id),
+  config_version_id     INTEGER NOT NULL REFERENCES config_versions(id),
+  subtotal_cents        INTEGER NOT NULL,
+  shipping_cents        INTEGER,
+  total_cents           INTEGER,
+  delivery_estimate     TEXT,
+  delivery_due_at       TEXT,
+  reservation_expires_at TEXT,
+  payment_status        TEXT NOT NULL,
+  payment_provider      TEXT,
+  payment_reference     TEXT,
+  invoice_status        TEXT NOT NULL,
+  buyer_shared_at       TEXT,
+  created_at            TEXT NOT NULL,
+  updated_at            TEXT NOT NULL,
+  confirmed_at          TEXT,
+  delivered_at          TEXT
+);
+CREATE TABLE IF NOT EXISTS order_items (
+  order_id          TEXT NOT NULL REFERENCES orders(id),
+  product_id        TEXT NOT NULL REFERENCES products(id),
+  name_snapshot     TEXT NOT NULL,
+  presentation_snapshot TEXT NOT NULL,
+  unit_price_cents  INTEGER NOT NULL,
+  quantity          INTEGER NOT NULL,
+  PRIMARY KEY (order_id, product_id)
+);
+
+-- Datos personales del comprador, separados del pedido para no exponerlos a candidatos.
+CREATE TABLE IF NOT EXISTS order_buyers (
+  order_id           TEXT PRIMARY KEY REFERENCES orders(id),
+  full_name          TEXT NOT NULL,
+  email              TEXT NOT NULL,
+  phone              TEXT NOT NULL,
+  document_number    TEXT,
+  street_address     TEXT,
+  address_notes      TEXT,
+  -- Consentimiento separado y opcional para comunicaciones comerciales del comercio vendedor.
+  marketing_consent  INTEGER NOT NULL DEFAULT 0,
+  marketing_consent_at TEXT,
+  privacy_notice_version TEXT NOT NULL
+);
+
+-- Registro de cada vez que se revelan datos del comprador a un comercio.
+CREATE TABLE IF NOT EXISTS buyer_data_disclosures (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id     TEXT NOT NULL REFERENCES orders(id),
+  merchant_id  TEXT NOT NULL REFERENCES merchants(id),
+  fields       TEXT NOT NULL,
+  purpose      TEXT NOT NULL,
+  disclosed_at TEXT NOT NULL
+);
+
+-- Puntajes calculados, con factores que los explican.
+CREATE TABLE IF NOT EXISTS merchant_score_snapshots (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  merchant_id        TEXT NOT NULL REFERENCES merchants(id),
+  config_version_id  INTEGER NOT NULL REFERENCES config_versions(id),
+  computed_at        TEXT NOT NULL,
+  score              REAL NOT NULL,
+  factors_json       TEXT NOT NULL
+);
+
+-- Cada corrida de selección de candidatos (elegibilidad + orden), para auditoría.
+CREATE TABLE IF NOT EXISTS assignment_runs (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id           TEXT NOT NULL REFERENCES orders(id),
+  run_at             TEXT NOT NULL,
+  config_version_id  INTEGER NOT NULL REFERENCES config_versions(id),
+  evaluation_json    TEXT NOT NULL,
+  selected_merchant_id TEXT
+);
+
+-- Intentos de asignación: oferta a un comercio, respuesta, motivo y tiempos.
+CREATE TABLE IF NOT EXISTS assignment_attempts (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id           TEXT NOT NULL REFERENCES orders(id),
+  merchant_id        TEXT NOT NULL REFERENCES merchants(id),
+  run_id             INTEGER NOT NULL REFERENCES assignment_runs(id),
+  attempt_number     INTEGER NOT NULL,
+  score_snapshot_id  INTEGER REFERENCES merchant_score_snapshots(id),
+  offered_at         TEXT NOT NULL,
+  deadline_at        TEXT NOT NULL,
+  responded_at       TEXT,
+  outcome            TEXT NOT NULL CHECK (outcome IN ('pendiente','aceptado','rechazado','sin_stock','sin_respuesta','anulado')),
+  reason             TEXT,
+  UNIQUE (order_id, merchant_id)
+);
+
+-- Reservas de stock mientras el cliente paga.
+CREATE TABLE IF NOT EXISTS stock_reservations (
+  order_id     TEXT NOT NULL REFERENCES orders(id),
+  merchant_id  TEXT NOT NULL REFERENCES merchants(id),
+  product_id   TEXT NOT NULL REFERENCES products(id),
+  quantity     INTEGER NOT NULL,
+  expires_at   TEXT NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('activa','consumida','liberada')),
+  PRIMARY KEY (order_id, product_id)
+);
+
+-- Eventos del pedido (transiciones, entrega, cancelación, reclamos, arrepentimiento).
+CREATE TABLE IF NOT EXISTS order_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id    TEXT NOT NULL REFERENCES orders(id),
+  type        TEXT NOT NULL,
+  from_status TEXT,
+  to_status   TEXT,
+  actor       TEXT NOT NULL,
+  data_json   TEXT,
+  created_at  TEXT NOT NULL
+);
+
+-- Operaciones con el procesador de pagos (solo lo que el proveedor confirmó).
+CREATE TABLE IF NOT EXISTS payment_operations (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id     TEXT NOT NULL REFERENCES orders(id),
+  provider     TEXT NOT NULL,
+  operation    TEXT NOT NULL,
+  result       TEXT NOT NULL,
+  reference    TEXT,
+  amount_cents INTEGER,
+  detail       TEXT,
+  created_at   TEXT NOT NULL
+);
+
+-- Factura: la emite el comercio vendedor.
+CREATE TABLE IF NOT EXISTS invoices (
+  order_id      TEXT PRIMARY KEY REFERENCES orders(id),
+  merchant_id   TEXT NOT NULL REFERENCES merchants(id),
+  status        TEXT NOT NULL,
+  invoice_type  TEXT,
+  invoice_number TEXT,
+  informed_at   TEXT,
+  verified      INTEGER NOT NULL DEFAULT 0,
+  note          TEXT
+);
+
+-- Correos. UNIQUE(order_id, kind) garantiza un único correo de confirmación por pedido.
+CREATE TABLE IF NOT EXISTS emails (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id    TEXT,
+  ref_code    TEXT,
+  kind        TEXT NOT NULL,
+  to_address  TEXT NOT NULL,
+  subject     TEXT NOT NULL,
+  body        TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  provider    TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  UNIQUE (order_id, kind),
+  UNIQUE (ref_code, kind)
+);
+
+-- Botón de arrepentimiento.
+CREATE TABLE IF NOT EXISTS withdrawal_requests (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  code             TEXT NOT NULL UNIQUE,
+  order_code_input TEXT,
+  order_id         TEXT REFERENCES orders(id),
+  merchant_id      TEXT REFERENCES merchants(id),
+  full_name        TEXT NOT NULL,
+  email            TEXT NOT NULL,
+  phone            TEXT,
+  reason           TEXT,
+  reference_date   TEXT,
+  deadline_estimate TEXT,
+  within_term_estimate TEXT NOT NULL CHECK (within_term_estimate IN ('si','no','indeterminado')),
+  status           TEXT NOT NULL,
+  created_at       TEXT NOT NULL
+);
+
+-- Canal de atención de CanCat (consultas y reclamos).
+CREATE TABLE IF NOT EXISTS support_tickets (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  code             TEXT NOT NULL UNIQUE,
+  kind             TEXT NOT NULL CHECK (kind IN ('consulta','reclamo')),
+  order_code_input TEXT,
+  order_id         TEXT REFERENCES orders(id),
+  derived_merchant_id TEXT REFERENCES merchants(id),
+  attributable_to_merchant INTEGER,
+  full_name        TEXT NOT NULL,
+  email            TEXT NOT NULL,
+  message          TEXT NOT NULL,
+  status           TEXT NOT NULL CHECK (status IN ('abierto','derivado','resuelto')),
+  created_at       TEXT NOT NULL,
+  resolved_at      TEXT,
+  resolution_note  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_attempts_pending ON assignment_attempts(outcome, deadline_at);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+CREATE INDEX IF NOT EXISTS idx_events_order ON order_events(order_id);
+CREATE INDEX IF NOT EXISTS idx_snapshots_merchant ON merchant_score_snapshots(merchant_id, computed_at);

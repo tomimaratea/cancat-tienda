@@ -1,0 +1,175 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { Ctx } from '../../context.js';
+import { all, get } from '../../db/index.js';
+import { STATUS_LABEL } from '../../domain/states.js';
+import { OfferError, respondToOffer } from '../../services/assignment.js';
+import { money } from '../../services/core.js';
+import { ticketsForMerchant, withdrawalsForMerchant } from '../../services/customer-care.js';
+import {
+  merchantOrders, merchantOrderView, merchantReportInvoice, merchantUpdateFulfillment, pendingOffersForMerchant, updateInventory,
+} from '../../services/orders.js';
+import { cookies, setCookie } from '../cookies.js';
+import { errorsBox, fmtDate, html, layout, Raw } from '../html.js';
+
+/**
+ * Portal de comercios. En la demo se entra eligiendo un comercio ficticio.
+ * PENDIENTE para operar: autenticación real de cada comercio (usuarios, contraseñas o SSO).
+ */
+export function merchantRoutes(ctx: Ctx): Router {
+  const r = Router();
+  const page = (title: string, body: Raw) => layout({ title, demo: ctx.demoMode, section: 'comercio' }, body);
+
+  r.use((req, res, next) => {
+    if (!ctx.demoMode) {
+      return res.status(503).send(page('Portal de comercios', html`<h1>Portal de comercios</h1><p>La autenticación de comercios está pendiente de implementación. El portal solo está disponible en modo demo.</p>`));
+    }
+    next();
+  });
+
+  r.get('/', (_req, res) => {
+    const ms = all<any>(ctx.db, 'SELECT id, trade_name, status FROM merchants ORDER BY trade_name');
+    res.send(page('Portal de comercios', html`<h1>Portal de comercios (demo)</h1>
+      <p class="muted">En la demo se entra sin contraseña eligiendo un comercio ficticio.</p>
+      <div class="grid">${ms.map((m) => html`<form class="card" method="post" action="/comercio/entrar"><input type="hidden" name="id" value="${m.id}">
+        <h3>${m.trade_name}</h3><p class="badge">${m.status}</p>
+        <p>${pendingOffersForMerchant(ctx, m.id).length} pedido(s) para responder</p><button>Entrar</button></form>`)}</div>`));
+  });
+
+  r.post('/entrar', (req, res) => {
+    const m = get(ctx.db, 'SELECT id FROM merchants WHERE id = ?', String(req.body.id));
+    if (!m) return res.redirect(303, '/comercio');
+    setCookie(res, 'merchant', String(req.body.id), 60 * 60 * 8);
+    res.redirect(303, '/comercio/panel');
+  });
+
+  const auth = (req: Request, res: Response, next: NextFunction) => {
+    const id = cookies(req).merchant;
+    const m = id && get<any>(ctx.db, 'SELECT * FROM merchants WHERE id = ?', id);
+    if (!m) return res.redirect(303, '/comercio');
+    res.locals.merchant = m;
+    next();
+  };
+
+  r.get('/panel', auth, (req, res) => {
+    const m = res.locals.merchant;
+    const offers = pendingOffersForMerchant(ctx, m.id);
+    const orders = merchantOrders(ctx, m.id);
+    const tickets = ticketsForMerchant(ctx, m.id);
+    const withdrawals = withdrawalsForMerchant(ctx, m.id);
+    const msg = req.query.msg ? [String(req.query.msg)] : undefined;
+    res.send(page(m.trade_name, html`<h1>${m.trade_name}</h1>${errorsBox(msg)}
+      <p><a href="/comercio/inventario">Actualizar inventario</a></p>
+      <h2>Pedidos para aceptar</h2>
+      <p class="small muted">Solo ves productos, cantidades y zona. Los datos del comprador se comparten si aceptás y la compra se confirma.</p>
+      ${offers.length === 0 ? html`<p>No hay pedidos pendientes.</p>` : offers.map((o: any) => html`
+        <div class="card"><p><strong>Zona:</strong> CP ${o.postal_code} ${o.locality ?? ''} · <strong>${o.delivery_method === 'envio' ? 'Envío a domicilio' : 'Retiro en el local'}</strong> · Responder antes de ${fmtDate(o.deadline_at)}</p>
+        <ul>${o.items.map((i: any) => html`<li>${i.quantity} × ${i.name_snapshot} (${i.presentation_snapshot}) · ${i.sku}</li>`)}</ul>
+        <form method="post" action="/comercio/ofertas/${o.attempt_id}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
+          <div style="flex:1;min-width:200px"><label for="reason-${o.attempt_id}">Motivo (si rechazás)</label><input id="reason-${o.attempt_id}" name="reason"></div>
+          <button name="decision" value="aceptar">Aceptar y confirmar stock</button>
+          <button class="secondary" name="decision" value="sin_stock">Sin stock</button>
+          <button class="secondary" name="decision" value="rechazar">Rechazar</button>
+        </form></div>`)}
+      <h2>Mis pedidos</h2>
+      <div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Estado</th><th>Total</th><th>Factura</th><th></th></tr></thead><tbody>
+      ${orders.map((o: any) => html`<tr><td>${o.public_code}</td><td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}</td><td>${money(o.total_cents)}</td><td>${o.invoice_status}</td><td><a href="/comercio/pedidos/${o.id}">Ver</a></td></tr>`)}
+      </tbody></table></div>
+      <h2>Consultas y reclamos derivados por CanCat</h2>
+      ${tickets.length ? html`<ul>${tickets.map((t: any) => html`<li>${t.code} · ${t.kind} · pedido ${t.public_code ?? '-'} · ${t.status}: ${t.message}</li>`)}</ul>` : html`<p>Sin derivaciones.</p>`}
+      <h2>Solicitudes de arrepentimiento</h2>
+      ${withdrawals.length ? html`<ul>${withdrawals.map((w: any) => html`<li>${w.code} · pedido ${w.public_code ?? '-'} · ${fmtDate(w.created_at)} · ${w.status}</li>`)}</ul>` : html`<p>Sin solicitudes.</p>`}`));
+  });
+
+  r.post('/ofertas/:id', auth, async (req, res, next) => {
+    const d = String(req.body.decision);
+    if (!['aceptar', 'rechazar', 'sin_stock'].includes(d)) return res.redirect(303, '/comercio/panel');
+    try {
+      await respondToOffer(ctx, Number(req.params.id), res.locals.merchant.id, d as any, String(req.body.reason ?? '') || undefined);
+      res.redirect(303, '/comercio/panel');
+    } catch (e) {
+      if (e instanceof OfferError) return res.redirect(303, `/comercio/panel?msg=${encodeURIComponent(e.message)}`);
+      next(e);
+    }
+  });
+
+  r.get('/pedidos/:id', auth, (req, res) => {
+    const m = res.locals.merchant;
+    const v = merchantOrderView(ctx, m.id, req.params.id);
+    if (!v) return res.status(404).send(page('Pedido', html`<p>Pedido no encontrado.</p>`));
+    const { order, items, buyer, invoice } = v;
+    const msg = req.query.msg ? [String(req.query.msg)] : undefined;
+    res.send(page(`Pedido ${order.public_code}`, html`<p><a href="/comercio/panel">← Panel</a></p>
+      <h1>Pedido ${order.public_code}</h1>${errorsBox(msg)}
+      <p>Estado: <strong>${STATUS_LABEL[order.status as keyof typeof STATUS_LABEL]}</strong> · ${order.delivery_estimate ?? ''}</p>
+      <ul>${items.map((i: any) => html`<li>${i.quantity} × ${i.name_snapshot} (${i.presentation_snapshot}) · ${money(i.unit_price_cents * i.quantity)}</li>`)}</ul>
+      <p>Envío: ${money(order.shipping_cents)} · Total: <strong>${money(order.total_cents)}</strong></p>
+      <div class="card"><h2>Comprador</h2>${buyer ? html`
+        <p>${buyer.full_name}<br>${buyer.email} · ${buyer.phone}<br>DNI/CUIT: ${buyer.document_number ?? 'no informado'}
+        ${buyer.street_address ? html`<br>Domicilio: ${buyer.street_address} (CP ${order.postal_code}) ${buyer.address_notes ?? ''}` : ''}</p>
+        <p class="small ${buyer.marketing_consent ? 'ok' : 'warn'}">${buyer.marketing_consent
+          ? 'El comprador aceptó recibir promociones de tu comercio.'
+          : 'El comprador NO aceptó recibir promociones: usá estos datos solo para vender, facturar y entregar este pedido.'}</p>`
+        : html`<p class="muted">Los datos del comprador se comparten cuando la compra queda confirmada.</p>`}</div>
+      ${buyer ? html`
+      <div class="card"><h2>Entrega</h2>
+        <form method="post" action="/comercio/pedidos/${order.id}/estado" style="display:flex;flex-wrap:wrap;gap:8px">
+          ${order.delivery_method === 'envio' ? html`<button name="action" value="enviado">Marcar enviado</button>` : html`<button name="action" value="listo_para_retiro">Listo para retirar</button>`}
+          <button name="action" value="entregado">Marcar entregado</button>
+          <button class="secondary" name="action" value="cancelar">No puedo cumplir (cancelar)</button>
+        </form></div>
+      <div class="card"><h2>Factura</h2>
+        ${invoice?.invoice_number ? html`<p>Informada: ${invoice.invoice_type} ${invoice.invoice_number} (${fmtDate(invoice.informed_at)}). No verificada por CanCat.</p>` : html`<p>Emití la factura desde tu sistema de facturación y luego informala acá.</p>`}
+        <form method="post" action="/comercio/pedidos/${order.id}/factura" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
+          <div><label for="type">Tipo</label><select id="type" name="type"><option>B</option><option>A</option><option>C</option></select></div>
+          <div><label for="number">Número</label><input id="number" name="number" placeholder="00001-00000001"></div>
+          <button>Informar factura</button></form></div>` : ''}`));
+  });
+
+  r.post('/pedidos/:id/estado', auth, (req, res) => {
+    const a = String(req.body.action);
+    if (!['enviado', 'listo_para_retiro', 'entregado', 'cancelar'].includes(a)) return res.redirect(303, `/comercio/pedidos/${req.params.id}`);
+    try {
+      merchantUpdateFulfillment(ctx, res.locals.merchant.id, req.params.id, a as any);
+      res.redirect(303, `/comercio/pedidos/${req.params.id}`);
+    } catch (e: any) {
+      res.redirect(303, `/comercio/pedidos/${req.params.id}?msg=${encodeURIComponent(e.message)}`);
+    }
+  });
+
+  r.post('/pedidos/:id/factura', auth, (req, res) => {
+    try {
+      merchantReportInvoice(ctx, res.locals.merchant.id, req.params.id, String(req.body.type ?? ''), String(req.body.number ?? '').trim());
+      res.redirect(303, `/comercio/pedidos/${req.params.id}`);
+    } catch (e: any) {
+      res.redirect(303, `/comercio/pedidos/${req.params.id}?msg=${encodeURIComponent(e.message)}`);
+    }
+  });
+
+  r.get('/inventario', auth, (_req, res) => {
+    const m = res.locals.merchant;
+    const rows = all<any>(
+      ctx.db,
+      `SELECT p.id, p.name, p.presentation, i.quantity, i.offered, i.updated_at FROM products p
+         LEFT JOIN merchant_inventory i ON i.product_id = p.id AND i.merchant_id = ? ORDER BY p.name`,
+      m.id,
+    );
+    res.send(page('Inventario', html`<p><a href="/comercio/panel">← Panel</a></p><h1>Inventario de ${m.trade_name}</h1>
+      <p class="small muted">Mantenerlo actualizado mejora la precisión de la asignación. No se pide ni se usa tu precio de venta.</p>
+      <div class="tablewrap"><table><thead><tr><th>Producto</th><th>Actualizado</th><th>Stock / ofrecido</th></tr></thead><tbody>
+      ${rows.map((r) => html`<tr><td>${r.name}<br><span class="small muted">${r.presentation}</span></td><td>${fmtDate(r.updated_at)}</td>
+        <td><form method="post" action="/comercio/inventario" style="display:flex;gap:8px;align-items:center"><input type="hidden" name="productId" value="${r.id}">
+        <input aria-label="Stock" type="number" min="0" name="quantity" value="${r.quantity ?? 0}" style="width:90px">
+        <label class="inline"><input type="checkbox" name="offered" value="1" ${r.offered === 0 ? '' : 'checked'}> Ofrecido</label>
+        <button class="secondary">Guardar</button></form></td></tr>`)}
+      </tbody></table></div>`));
+  });
+
+  r.post('/inventario', auth, (req, res) => {
+    try {
+      updateInventory(ctx, res.locals.merchant.id, String(req.body.productId), Number(req.body.quantity), req.body.offered === '1');
+    } catch { /* cantidad inválida: se ignora */ }
+    res.redirect(303, '/comercio/inventario');
+  });
+
+  return r;
+}

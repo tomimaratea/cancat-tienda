@@ -1,0 +1,91 @@
+import { describe, it, expect } from 'vitest';
+import request from 'supertest';
+import { setup, get } from './helpers.js';
+import { createApp } from '../src/web/app.js';
+
+function cookieFrom(res: request.Response, name: string) {
+  const c = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((x) => x.startsWith(`${name}=`));
+  return c?.split(';')[0];
+}
+
+describe('web', () => {
+  it('recorrido completo por HTTP: catálogo, carrito, checkout, comercio acepta, revisión con vendedor, pago', async () => {
+    const ctx = setup();
+    const app = createApp(ctx, { adminToken: 'token-de-prueba' });
+    const home = await request(app).get('/');
+    expect(home.text).toMatch(/Botón de arrepentimiento/);
+    expect(home.text).toMatch(/DEMO/);
+
+    const add = await request(app).post('/carrito/agregar').type('form').send({ productId: 'p-perro-adulto-15', quantity: 1 });
+    const cart = cookieFrom(add, 'cart')!;
+    const co = await request(app).post('/checkout').set('Cookie', cart).type('form').send({
+      deliveryMethod: 'envio', postalCode: 'C1425ABC', streetAddress: 'Calle Falsa 123', fullName: 'Ana Prueba',
+      email: 'ana@ejemplo.invalid', phone: '1155550000', privacyAcknowledged: '1',
+    });
+    expect(co.status).toBe(303);
+    const orderUrl = co.headers.location as string;
+    const waiting = await request(app).get(orderUrl);
+    expect(waiting.text).toMatch(/confirmando disponibilidad/i);
+    expect(waiting.text).not.toMatch(/Pet Shop Demo|Mascotería|Veterinaria/); // el cliente no ve candidatos
+
+    const att = get<any>(ctx.db, "SELECT * FROM assignment_attempts WHERE outcome = 'pendiente'");
+    const login = await request(app).post('/comercio/entrar').type('form').send({ id: att.merchant_id });
+    const mc = cookieFrom(login, 'merchant')!;
+    const panel = await request(app).get('/comercio/panel').set('Cookie', mc);
+    expect(panel.text).toMatch(/CP 1425/);
+    expect(panel.text).not.toMatch(/Ana Prueba|ana@ejemplo|Calle Falsa/);
+    await request(app).post(`/comercio/ofertas/${att.id}`).set('Cookie', mc).type('form').send({ decision: 'aceptar' });
+
+    const review = await request(app).get(orderUrl);
+    expect(review.text).toMatch(/Revisá y confirmá tu compra/);
+    expect(review.text).toMatch(/FICTICIO - DEMO/);
+    expect(review.text).toMatch(/Precio final/);
+    expect(review.text).toMatch(/días hábiles/);
+    expect(review.text).toMatch(/arrepentimiento/);
+
+    const [path, qs] = orderUrl.split('?');
+    const t = new URLSearchParams(qs).get('t')!;
+    const pay = await request(app).post(`${path}/pagar`).type('form').send({ t, termsAccepted: '1' });
+    expect(pay.status).toBe(303);
+    const done = await request(app).get(orderUrl);
+    expect(done.text).toMatch(/Compra confirmada/);
+
+    const orderId = get<any>(ctx.db, 'SELECT id FROM orders').id;
+    const detail = await request(app).get(`/comercio/pedidos/${orderId}`).set('Cookie', mc);
+    expect(detail.text).toMatch(/Ana Prueba/);
+    expect(detail.text).toMatch(/NO aceptó recibir promociones/);
+  });
+
+  it('token inválido no muestra el pedido', async () => {
+    const ctx = setup();
+    const app = createApp(ctx);
+    const r = await request(app).get('/pedido/CC-XXXX?t=nope');
+    expect(r.status).toBe(404);
+  });
+
+  it('botón de arrepentimiento sin registro', async () => {
+    const ctx = setup();
+    const app = createApp(ctx);
+    const r = await request(app).post('/arrepentimiento').type('form').send({ fullName: 'Ana', email: 'ana@ejemplo.invalid' });
+    expect(r.text).toMatch(/ARR-[A-Z0-9]{8}/);
+  });
+
+  it('admin exige token', async () => {
+    const ctx = setup();
+    expect((await request(createApp(ctx)).get('/admin')).status).toBe(503);
+    const app = createApp(ctx, { adminToken: 'token-de-prueba' });
+    expect((await request(app).get('/admin')).headers.location).toBe('/admin/entrar');
+    const bad = await request(app).post('/admin/entrar').type('form').send({ token: 'otro' });
+    expect(cookieFrom(bad, 'admin')).toBeUndefined();
+    const ok = await request(app).post('/admin/entrar').type('form').send({ token: 'token-de-prueba' });
+    const c = cookieFrom(ok, 'admin')!;
+    expect((await request(app).get('/admin/integraciones').set('Cookie', c)).text).toMatch(/PENDIENTE|Simulación/);
+  });
+
+  it('escapa HTML ingresado por usuarios', async () => {
+    const ctx = setup();
+    const app = createApp(ctx);
+    const r = await request(app).post('/ayuda').type('form').send({ kind: 'consulta', fullName: '<script>x</script>', email: 'mal', message: '' });
+    expect(r.text).not.toMatch(/<script>x<\/script>/);
+  });
+});
