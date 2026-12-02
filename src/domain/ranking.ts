@@ -8,6 +8,9 @@ export interface CandidateInput {
   distanceKm: number | null;
   coverageRadiusKm: number;
   supportsDeliveryMethod: boolean;
+  /** Envío posible: flota propia, o el operador logístico cotiza ese destino. */
+  logisticsOk: boolean;
+  logisticsDetail?: string;
   items: { productId: string; requested: number; available: number; offered: boolean; updatedAt: string | null }[];
   activeOrdersToday: number;
   dailyCapacity: number;
@@ -23,6 +26,7 @@ export type CheckName =
   | 'cobertura_codigo_postal'
   | 'dentro_del_radio'
   | 'metodo_de_entrega'
+  | 'logistica_disponible'
   | 'productos_y_cantidades'
   | 'inventario_actualizado'
   | 'capacidad_diaria'
@@ -55,6 +59,7 @@ export function evaluateCandidate(c: CandidateInput, cfg: AssignmentConfig, now:
       detail: c.distanceKm === null ? 'sin centroide para el CP' : `${c.distanceKm.toFixed(1)} km / ${c.coverageRadiusKm} km`,
     },
     { name: 'metodo_de_entrega', ok: c.supportsDeliveryMethod },
+    { name: 'logistica_disponible', ok: c.logisticsOk, detail: c.logisticsDetail },
     {
       name: 'productos_y_cantidades',
       ok: missing.length === 0,

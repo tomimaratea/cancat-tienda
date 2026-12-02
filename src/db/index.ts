@@ -10,7 +10,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 export function openDb(path: string): DB {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
+  return migrate(new DatabaseSync(path));
+}
+
+/** Crea las tablas que falten y la configuración inicial. */
+export function migrate(db: DB): DB {
   db.exec(readFileSync(join(here, 'schema.sql'), 'utf8'));
   const hasConfig = db.prepare('SELECT COUNT(*) AS n FROM config_versions').get() as { n: number };
   if (hasConfig.n === 0) {

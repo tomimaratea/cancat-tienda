@@ -6,17 +6,16 @@
 import { Ctx } from '../context.js';
 import { get, run, tx } from './index.js';
 
+/** Zona piloto: radio de 15 km desde El Cantón (Escobar). Centroides aproximados. */
+export const PILOT_CENTER = { name: 'El Cantón (Escobar)', lat: -34.3397, lng: -58.7435, radiusKm: 15 };
+
 const POSTAL_CODES: [string, string, number, number][] = [
-  ['1043', 'CABA - San Nicolás', -34.6037, -58.3816],
-  ['1405', 'CABA - Caballito', -34.6186, -58.4431],
-  ['1406', 'CABA - Caballito / Flores', -34.6283, -58.4571],
-  ['1414', 'CABA - Villa Crespo', -34.5985, -58.4371],
-  ['1425', 'CABA - Palermo', -34.5881, -58.4205],
-  ['1426', 'CABA - Colegiales', -34.5741, -58.4503],
-  ['1428', 'CABA - Belgrano', -34.5627, -58.4563],
-  ['1602', 'Vicente López - Florida', -34.5310, -58.4910],
-  ['1636', 'Vicente López - Olivos', -34.5083, -58.4902],
-  ['1704', 'La Matanza - Ramos Mejía', -34.6414, -58.5652],
+  ['1625', 'Belén de Escobar / El Cantón', -34.3480, -58.7950],
+  ['1623', 'Ingeniero Maschwitz', -34.3810, -58.7420],
+  ['1619', 'Garín', -34.4230, -58.7400],
+  ['1621', 'Benavídez', -34.4100, -58.6900],
+  ['1667', 'Tortuguitas', -34.4700, -58.7550],
+  ['1627', 'Matheu', -34.3800, -58.8300],
 ];
 
 const PRODUCTS = [
@@ -36,48 +35,78 @@ const WARRANTY =
 interface DemoMerchant {
   id: string; trade: string; lat: number; lng: number; radius: number; cps: string[];
   delivery: boolean; pickup: boolean; ship: number; dmin: number; dmax: number; ready: number; cap: number;
-  status: string; tier: string; volume: number;
+  status: string; tier: string; volume: number; mode: 'propia' | 'tercerizada'; locality: string;
   history: { offers: number; acc: number; stockF: number; ful: number; onTime: number; inc: number; tk: number; tkSla: number; invDays: number; invFresh: number };
   compliance: [number, number, number, number];
 }
 
 const MERCHANTS: DemoMerchant[] = [
   {
-    id: 'm-demo-palermo', trade: 'Pet Shop Demo Palermo', lat: -34.5865, lng: -58.4260, radius: 6,
-    cps: ['1043', '1414', '1425', '1426', '1428'], delivery: true, pickup: true, ship: 250000, dmin: 1, dmax: 2, ready: 4, cap: 20,
+    id: 'm-demo-escobar', trade: 'Pet Shop Demo Escobar', lat: -34.3500, lng: -58.7900, radius: 12, mode: 'propia', locality: 'Belén de Escobar',
+    cps: ['1625', '1623', '1627'], delivery: true, pickup: true, ship: 250000, dmin: 1, dmax: 2, ready: 4, cap: 20,
     status: 'activo', tier: 'Plata', volume: 1200000000,
     history: { offers: 120, acc: 110, stockF: 4, ful: 105, onTime: 98, inc: 2, tk: 10, tkSla: 9, invDays: 90, invFresh: 85 },
     compliance: [4, 4, 20, 18],
   },
   {
-    id: 'm-demo-belgrano', trade: 'Mascotería Demo Belgrano', lat: -34.5610, lng: -58.4580, radius: 7,
-    cps: ['1425', '1426', '1428', '1602', '1636'], delivery: true, pickup: true, ship: 280000, dmin: 1, dmax: 3, ready: 6, cap: 15,
+    id: 'm-demo-maschwitz', trade: 'Mascotería Demo Maschwitz', lat: -34.3830, lng: -58.7450, radius: 12, mode: 'tercerizada', locality: 'Ingeniero Maschwitz',
+    cps: ['1623', '1625', '1619', '1627'], delivery: true, pickup: true, ship: 0, dmin: 1, dmax: 2, ready: 6, cap: 15,
     status: 'activo', tier: 'Plata', volume: 900000000,
     history: { offers: 100, acc: 92, stockF: 3, ful: 88, onTime: 82, inc: 2, tk: 8, tkSla: 7, invDays: 90, invFresh: 84 },
     compliance: [4, 4, 20, 18],
   },
   {
-    id: 'm-demo-caballito', trade: 'Veterinaria y Pet Shop Demo Caballito', lat: -34.6190, lng: -58.4420, radius: 5,
-    cps: ['1043', '1405', '1406', '1414', '1425'], delivery: true, pickup: false, ship: 220000, dmin: 2, dmax: 3, ready: 0, cap: 10,
+    id: 'm-demo-garin', trade: 'Veterinaria Demo Garín', lat: -34.4220, lng: -58.7380, radius: 10, mode: 'propia', locality: 'Garín',
+    cps: ['1619', '1621', '1623', '1667'], delivery: true, pickup: false, ship: 220000, dmin: 2, dmax: 3, ready: 0, cap: 10,
     status: 'activo', tier: 'Oro', volume: 5000000000,
     // Mayor volumen mayorista, pero peor desempeño operativo: no debe dominar la asignación.
     history: { offers: 80, acc: 56, stockF: 12, ful: 50, onTime: 38, inc: 6, tk: 9, tkSla: 5, invDays: 90, invFresh: 50 },
     compliance: [4, 2, 20, 12],
   },
   {
-    id: 'm-demo-olivos', trade: 'Pet Shop Demo Olivos', lat: -34.5090, lng: -58.4890, radius: 8,
-    cps: ['1428', '1602', '1636'], delivery: true, pickup: true, ship: 300000, dmin: 1, dmax: 2, ready: 3, cap: 12,
+    id: 'm-demo-benavidez', trade: 'Pet Shop Demo Benavídez', lat: -34.4110, lng: -58.6950, radius: 10, mode: 'tercerizada', locality: 'Benavídez',
+    cps: ['1621', '1619', '1623'], delivery: true, pickup: true, ship: 0, dmin: 1, dmax: 2, ready: 3, cap: 12,
     status: 'activo', tier: 'Bronce', volume: 300000000,
     history: { offers: 0, acc: 0, stockF: 0, ful: 0, onTime: 0, inc: 0, tk: 0, tkSla: 0, invDays: 0, invFresh: 0 },
     compliance: [4, 4, 0, 0],
   },
   {
-    id: 'm-demo-suspendido', trade: 'Comercio Demo Suspendido', lat: -34.6000, lng: -58.4300, radius: 10,
-    cps: ['1043', '1405', '1414', '1425', '1426', '1428'], delivery: true, pickup: true, ship: 200000, dmin: 1, dmax: 2, ready: 2, cap: 30,
+    id: 'm-demo-suspendido', trade: 'Comercio Demo Suspendido', lat: -34.4000, lng: -58.7500, radius: 15, mode: 'propia', locality: 'Ingeniero Maschwitz',
+    cps: ['1625', '1623', '1619', '1621', '1667', '1627'], delivery: true, pickup: true, ship: 200000, dmin: 1, dmax: 2, ready: 2, cap: 30,
     status: 'suspendido', tier: 'Oro', volume: 8000000000,
     history: { offers: 50, acc: 25, stockF: 15, ful: 20, onTime: 10, inc: 8, tk: 6, tkSla: 1, invDays: 90, invFresh: 20 },
     compliance: [4, 1, 20, 6],
   },
+];
+
+/**
+ * Comercios REALES relevados de OpenStreetMap (© colaboradores de OpenStreetMap, ODbL) el
+ * 2026-12-02, en un radio de 15 km de El Cantón. Solo nombre, rubro, dirección y ubicación
+ * públicos. NO son adheridos: no reciben pedidos ni se muestran a compradores.
+ * El relevamiento es parcial (OSM no lista todos los comercios).
+ */
+export const REFERENCE_BUSINESSES: [string, string, string, string | null, string, number, number][] = [
+  ['osm-node-2298229917', 'Fangio', 'veterinaria', null, 'Ingeniero Maschwitz', -34.3863, -58.7372],
+  ['osm-node-4282023892', 'Sieger', 'pet shop', 'Avenida de los Constituyentes', 'Benavídez', -34.44689, -58.67395],
+  ['osm-node-4653350421', 'Dog Chow', 'pet shop', 'Luis María Drago', 'Tortuguitas', -34.46811, -58.75387],
+  ['osm-node-4653820447', 'Niro', 'pet shop', 'Misiones', 'Tortuguitas', -34.46785, -58.75725],
+  ['osm-node-4653939027', 'Pueblo Nuevo', 'veterinaria', 'Luis María Drago', 'Tortuguitas', -34.47141, -58.76059],
+  ['osm-node-4736404221', 'Veterinaria Tortuguitas', 'pet shop', 'Luis María Drago', 'Tortuguitas', -34.47076, -58.7593],
+  ['osm-node-7779762858', 'Matto Grosso', 'pet shop', null, 'Benavídez', -34.40968, -58.6855],
+  ['osm-node-10950885718', 'Go Pets', 'veterinaria', null, 'El Cazador (Escobar)', -34.34472, -58.7258],
+  ['osm-way-317271571', 'Hospital Veterinario', 'veterinaria', null, 'Belén de Escobar', -34.36429, -58.80262],
+  ['osm-way-626690510', 'Forrajería "todo suelto"', 'pet shop', 'Boulevard Presidente Perón', 'Garín', -34.4223, -58.73703],
+  ['osm-way-681493164', 'Veterinaria del Norte', 'veterinaria', null, 'Benavídez', -34.4043, -58.69218],
+  ['osm-way-681498825', 'Cumellen', 'veterinaria', null, 'Benavídez', -34.40858, -58.69213],
+  ['osm-way-832419740', 'La Granja', 'veterinaria', null, 'Benavídez', -34.41115, -58.69066],
+  ['osm-way-1185360423', 'Veterinaria Mariano De Cabo Perez', 'veterinaria', 'Avenida General Juan Domingo Perón 6568', 'Benavídez', -34.41589, -58.70006],
+];
+
+/** Cupones de origen. Decisión de Tomi (2026-12-02): 15% y lo absorbe CanCat. */
+export const COUPONS: [string, string, string][] = [
+  ['SANMATIAS', 'San Matías', 'San Matías'],
+  ['ELCANTON', 'El Cantón', 'El Cantón'],
+  ['PUERTOS', 'Puertos', 'Puertos'],
 ];
 
 export function seedDemo(ctx: Ctx, opts: { inventoryAgeHours?: number } = {}) {
@@ -88,6 +117,14 @@ export function seedDemo(ctx: Ctx, opts: { inventoryAgeHours?: number } = {}) {
   const invAt = new Date(now.getTime() - (opts.inventoryAgeHours ?? 2) * 3600_000).toISOString();
   const periodStart = new Date(now.getTime() - 89 * 86400_000).toISOString();
   tx(db, () => {
+    for (const [code, label, origin] of COUPONS) {
+      run(db, "INSERT OR IGNORE INTO coupons (code, label, origin, percent_off, funded_by, created_at) VALUES (?, ?, ?, 15, 'cancat', ?)", code, label, origin, nowIso);
+    }
+    for (const [id, name, kind, address, locality, lat, lng] of REFERENCE_BUSINESSES) {
+      run(db, `INSERT OR IGNORE INTO reference_businesses (id, name, kind, address, locality, lat, lng, source, source_ref, imported_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'OpenStreetMap (ODbL)', ?, ?)`,
+        id, name, kind, address, locality, lat, lng, `https://www.openstreetmap.org/${id.replace('osm-', '').replace('-', '/')}`, nowIso);
+    }
     for (const [code, loc, lat, lng] of POSTAL_CODES) {
       run(db, 'INSERT OR IGNORE INTO postal_codes (code, locality, lat, lng) VALUES (?, ?, ?, ?)', code, loc, lat, lng);
     }
@@ -102,13 +139,13 @@ export function seedDemo(ctx: Ctx, opts: { inventoryAgeHours?: number } = {}) {
         `INSERT INTO merchants (id, is_demo, trade_name, legal_name, cuit, iva_condition, legal_address, contact_email, contact_phone,
            status, lat, lng, coverage_radius_km, offers_delivery, offers_pickup, pickup_address, shipping_cost_cents,
            delivery_days_min, delivery_days_max, pickup_ready_hours, daily_capacity, wholesale_tier, wholesale_volume_12m_cents,
-           created_at, updated_at)
-         VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           delivery_mode, opening_hours, locality, created_at, updated_at)
+         VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         m.id, m.trade, `${m.trade} S.R.L. (FICTICIO - DEMO)`, `DEMO-${n} (sin CUIT real)`, 'Responsable Inscripto (demo)',
-        `Calle Ficticia ${100 * (idx + 1)}, CABA (demo)`, `comercio${n}@ejemplo.invalid`, `+54 11 0000-00${n}`,
+        `Calle Ficticia ${100 * (idx + 1)}, ${m.locality} (demo)`, `comercio${n}@ejemplo.invalid`, `+54 11 0000-00${n}`,
         m.status, m.lat, m.lng, m.radius, m.delivery ? 1 : 0, m.pickup ? 1 : 0,
-        m.pickup ? `Local demo: Calle Ficticia ${100 * (idx + 1)}, CABA` : null, m.ship, m.dmin, m.dmax, m.ready, m.cap,
-        m.tier, m.volume, nowIso, nowIso,
+        m.pickup ? `Local demo: Calle Ficticia ${100 * (idx + 1)}, ${m.locality}` : null, m.ship, m.dmin, m.dmax, m.ready, m.cap,
+        m.tier, m.volume, m.mode, 'Lun a sáb 9 a 20 h (demo)', m.locality, nowIso, nowIso,
       );
       for (const cp of m.cps) run(db, 'INSERT INTO merchant_coverage (merchant_id, postal_code) VALUES (?, ?)', m.id, cp);
       const [req, done, auditTot, auditOk] = m.compliance;
@@ -122,7 +159,7 @@ export function seedDemo(ctx: Ctx, opts: { inventoryAgeHours?: number } = {}) {
         m.id, periodStart, nowIso, h.offers, h.acc, h.stockF, h.ful, h.onTime, h.inc, h.tk, h.tkSla, h.invDays, h.invFresh);
       PRODUCTS.forEach(([pid], pi) => {
         // Inventario simulado: no todos los comercios tienen todo.
-        const qty = (idx + pi) % 4 === 3 ? 0 : 5 + ((idx * 7 + pi * 3) % 20);
+        const qty = (idx * 3 + pi * 5) % 9 === 4 ? 0 : 5 + ((idx * 7 + pi * 3) % 20);
         run(db, 'INSERT INTO merchant_inventory (merchant_id, product_id, quantity, offered, updated_at) VALUES (?, ?, ?, 1, ?)',
           m.id, pid, qty, invAt);
       });

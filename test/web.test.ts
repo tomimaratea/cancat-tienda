@@ -19,7 +19,7 @@ describe('web', () => {
     const add = await request(app).post('/carrito/agregar').type('form').send({ productId: 'p-perro-adulto-15', quantity: 1 });
     const cart = cookieFrom(add, 'cart')!;
     const co = await request(app).post('/checkout').set('Cookie', cart).type('form').send({
-      deliveryMethod: 'envio', postalCode: 'C1425ABC', streetAddress: 'Calle Falsa 123', fullName: 'Ana Prueba',
+      deliveryMethod: 'envio', postalCode: 'B1623XYZ', streetAddress: 'Calle Falsa 123', fullName: 'Ana Prueba',
       email: 'ana@ejemplo.invalid', phone: '1155550000', privacyAcknowledged: '1',
     });
     expect(co.status).toBe(303);
@@ -32,7 +32,7 @@ describe('web', () => {
     const login = await request(app).post('/comercio/entrar').type('form').send({ id: att.merchant_id });
     const mc = cookieFrom(login, 'merchant')!;
     const panel = await request(app).get('/comercio/panel').set('Cookie', mc);
-    expect(panel.text).toMatch(/CP 1425/);
+    expect(panel.text).toMatch(/CP 1623/);
     expect(panel.text).not.toMatch(/Ana Prueba|ana@ejemplo|Calle Falsa/);
     await request(app).post(`/comercio/ofertas/${att.id}`).set('Cookie', mc).type('form').send({ decision: 'aceptar' });
 
@@ -40,7 +40,7 @@ describe('web', () => {
     expect(review.text).toMatch(/Revisá y confirmá tu compra/);
     expect(review.text).toMatch(/FICTICIO - DEMO/);
     expect(review.text).toMatch(/Precio final/);
-    expect(review.text).toMatch(/días hábiles/);
+    expect(review.text).toMatch(/Envío a domicilio/);
     expect(review.text).toMatch(/arrepentimiento/);
 
     const [path, qs] = orderUrl.split('?');

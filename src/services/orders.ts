@@ -59,6 +59,25 @@ export interface CheckoutInput {
   deliveryMethod: 'envio' | 'retiro';
   marketingConsent: boolean;
   privacyAcknowledged: boolean;
+  couponCode?: string;
+}
+
+// ---------- Cupones ----------
+
+/** "El Cantón", "el canton", "ELCANTON" -> "ELCANTON". */
+export function normalizeCouponCode(code: string): string {
+  return code.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+}
+
+export function findCoupon(ctx: Ctx, code: string | undefined) {
+  if (!code?.trim()) return undefined;
+  return get<any>(ctx.db, 'SELECT * FROM coupons WHERE code = ? AND active = 1', normalizeCouponCode(code));
+}
+
+/** Descuento sobre los productos (no sobre el envío), redondeado al peso. */
+export function couponDiscount(coupon: { percent_off: number } | undefined, subtotalCents: number): number {
+  if (!coupon) return 0;
+  return Math.round((subtotalCents * coupon.percent_off) / 100 / 100) * 100;
 }
 
 export class ValidationError extends Error {
@@ -93,6 +112,9 @@ export async function createOrderFromCart(ctx: Ctx, cartId: string, input: Check
   const errors = validateCheckout(input);
   const cart = getCart(ctx, cartId);
   if (!cart.items.length) errors.push('El carrito está vacío.');
+  const coupon = findCoupon(ctx, input.couponCode);
+  if (input.couponCode?.trim() && !coupon) errors.push('El código de descuento no es válido.');
+  const discount = couponDiscount(coupon, cart.subtotal);
   if (errors.length) throw new ValidationError(errors);
 
   const now = ctx.clock.now().toISOString();
@@ -106,10 +128,12 @@ export async function createOrderFromCart(ctx: Ctx, cartId: string, input: Check
     run(
       ctx.db,
       `INSERT INTO orders (id, public_code, access_token, status, postal_code, locality, delivery_method, config_version_id,
-                           subtotal_cents, payment_status, invoice_status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                           subtotal_cents, coupon_code, origin, discount_cents, discount_funded_by,
+                           payment_status, invoice_status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id, publicCode, token, ORDER_STATUS.RECIBIDO, pc, loc?.locality ?? null, input.deliveryMethod, active.id,
-      cart.subtotal, PAYMENT_STATUS.NO_INICIADO, INVOICE_STATUS.NO_CORRESPONDE, now, now,
+      cart.subtotal, coupon?.code ?? null, coupon?.origin ?? 'directo', discount, coupon?.funded_by ?? null,
+      PAYMENT_STATUS.NO_INICIADO, INVOICE_STATUS.NO_CORRESPONDE, now, now,
     );
     for (const it of cart.items) {
       run(
@@ -127,7 +151,7 @@ export async function createOrderFromCart(ctx: Ctx, cartId: string, input: Check
       input.deliveryMethod === 'envio' ? input.streetAddress!.trim() : null, input.addressNotes?.trim() || null,
       input.marketingConsent ? 1 : 0, input.marketingConsent ? now : null, PRIVACY_NOTICE_VERSION,
     );
-    logEvent(ctx, id, 'pedido_creado', 'cliente', { consentimiento_marketing: input.marketingConsent }, null, ORDER_STATUS.RECIBIDO);
+    logEvent(ctx, id, 'pedido_creado', 'cliente', { consentimiento_marketing: input.marketingConsent, cupon: coupon?.code ?? null }, null, ORDER_STATUS.RECIBIDO);
     transition(ctx, id, ORDER_STATUS.BUSCANDO_COMERCIO, 'sistema');
     run(ctx.db, 'DELETE FROM cart_items WHERE cart_id = ?', cartId);
   });
@@ -245,6 +269,15 @@ export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: bo
       'INSERT INTO invoices (order_id, merchant_id, status) VALUES (?, ?, ?) ON CONFLICT(order_id) DO NOTHING',
       orderId, order.assigned_merchant_id, INVOICE_STATUS.PENDIENTE_EMISION,
     );
+    if (order.delivery_method === 'envio' && m.delivery_mode === 'tercerizada') {
+      const sh = ctx.logistics.createShipment({ orderId, costCents: order.shipping_cents });
+      run(
+        ctx.db,
+        'INSERT INTO shipments (order_id, provider, tracking_code, status, cost_cents, is_simulated, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        orderId, ctx.logistics.name, sh.result === 'ok' ? sh.trackingCode : null, sh.result === 'ok' ? 'creado' : 'pendiente_operador',
+        order.shipping_cents, ctx.logistics.simulated ? 1 : 0, nowIso, nowIso,
+      );
+    }
     transition(ctx, orderId, ORDER_STATUS.CONFIRMADO, 'cliente', {
       confirmed_at: nowIso,
       delivery_due_at: due,
@@ -269,7 +302,7 @@ Tu compra quedó confirmada.
 Pedido: ${order.public_code}
 ${lines.join('\n')}
 Subtotal: ${money(order.subtotal_cents)}
-Envío: ${money(order.shipping_cents)}
+${order.discount_cents ? `Descuento cupón ${order.coupon_code}: -${money(order.discount_cents)}\n` : ''}Envío: ${money(order.shipping_cents)}
 Total: ${money(order.total_cents)}
 Pago: ${order.payment_provider === 'demo' ? 'simulado (demo, sin dinero real)' : 'procesado'}, referencia ${order.payment_reference}
 
@@ -395,6 +428,12 @@ export function merchantUpdateFulfillment(
     if (action === 'enviado') {
       if (o.delivery_method !== 'envio') throw new PaymentFlowError('El pedido es para retiro.');
       transition(ctx, orderId, ORDER_STATUS.ENVIADO, actor, {}, { nota: note ?? null });
+      const sh = get<any>(ctx.db, 'SELECT * FROM shipments WHERE order_id = ?', orderId);
+      if (sh && sh.status === 'creado') {
+        const now = ctx.clock.now().toISOString();
+        run(ctx.db, "UPDATE shipments SET status = 'retirado', updated_at = ? WHERE order_id = ?", now, orderId);
+        run(ctx.db, 'INSERT INTO shipment_events (order_id, status, detail, created_at) VALUES (?, ?, ?, ?)', orderId, 'retirado', sh.is_simulated ? 'Retiro simulado (demo)' : 'Retirado por el operador', now);
+      }
     } else if (action === 'listo_para_retiro') {
       if (o.delivery_method !== 'retiro') throw new PaymentFlowError('El pedido es con envío.');
       transition(ctx, orderId, ORDER_STATUS.LISTO_PARA_RETIRO, actor, {}, { nota: note ?? null });

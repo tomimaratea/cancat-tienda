@@ -11,6 +11,18 @@ CREATE TABLE IF NOT EXISTS config_versions (
   active      INTEGER NOT NULL DEFAULT 0
 );
 
+-- Cupones de descuento que identifican el origen de la compra.
+CREATE TABLE IF NOT EXISTS coupons (
+  code         TEXT PRIMARY KEY,
+  label        TEXT NOT NULL,
+  origin       TEXT NOT NULL,
+  percent_off  REAL NOT NULL CHECK (percent_off > 0 AND percent_off <= 100),
+  -- Decisión de negocio (2026-12-02): lo absorbe CanCat y compensa al comercio vendedor.
+  funded_by    TEXT NOT NULL CHECK (funded_by IN ('cancat','comercio','compartido')),
+  active       INTEGER NOT NULL DEFAULT 1,
+  created_at   TEXT NOT NULL
+);
+
 -- Códigos postales con centroide aproximado (para medir cercanía).
 CREATE TABLE IF NOT EXISTS postal_codes (
   code      TEXT PRIMARY KEY,
@@ -42,6 +54,10 @@ CREATE TABLE IF NOT EXISTS merchants (
   delivery_days_max     INTEGER NOT NULL,
   pickup_ready_hours    INTEGER NOT NULL,
   daily_capacity        INTEGER NOT NULL,
+  -- Envíos: 'propia' (el comercio entrega con sus medios) o 'tercerizada' (operador logístico).
+  delivery_mode         TEXT NOT NULL DEFAULT 'propia' CHECK (delivery_mode IN ('propia','tercerizada')),
+  opening_hours         TEXT,
+  locality              TEXT,
   -- Programa mayorista: solo para beneficios/categorías. NO es insumo de la asignación.
   wholesale_tier        TEXT,
   wholesale_volume_12m_cents INTEGER NOT NULL DEFAULT 0,
@@ -134,6 +150,11 @@ CREATE TABLE IF NOT EXISTS orders (
   assigned_merchant_id  TEXT REFERENCES merchants(id),
   config_version_id     INTEGER NOT NULL REFERENCES config_versions(id),
   subtotal_cents        INTEGER NOT NULL,
+  -- Cupón: identifica el origen de la compra. funded_by = quién absorbe el descuento.
+  coupon_code           TEXT REFERENCES coupons(code),
+  origin                TEXT,
+  discount_cents        INTEGER NOT NULL DEFAULT 0,
+  discount_funded_by    TEXT,
   shipping_cents        INTEGER,
   total_cents           INTEGER,
   delivery_estimate     TEXT,
@@ -216,6 +237,8 @@ CREATE TABLE IF NOT EXISTS assignment_attempts (
   deadline_at        TEXT NOT NULL,
   responded_at       TEXT,
   outcome            TEXT NOT NULL CHECK (outcome IN ('pendiente','aceptado','rechazado','sin_stock','sin_respuesta','anulado')),
+  -- Motivo codificado (ver REJECTION_REASONS en src/config/defaults.ts) + detalle libre.
+  reason_code        TEXT,
   reason             TEXT,
   UNIQUE (order_id, merchant_id)
 );
@@ -266,6 +289,43 @@ CREATE TABLE IF NOT EXISTS invoices (
   informed_at   TEXT,
   verified      INTEGER NOT NULL DEFAULT 0,
   note          TEXT
+);
+
+-- Envíos tercerizados (operador logístico).
+CREATE TABLE IF NOT EXISTS shipments (
+  order_id       TEXT PRIMARY KEY REFERENCES orders(id),
+  provider       TEXT NOT NULL,
+  tracking_code  TEXT,
+  status         TEXT NOT NULL,
+  cost_cents     INTEGER NOT NULL,
+  is_simulated   INTEGER NOT NULL DEFAULT 0,
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS shipment_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id    TEXT NOT NULL REFERENCES orders(id),
+  status      TEXT NOT NULL,
+  detail      TEXT,
+  created_at  TEXT NOT NULL
+);
+
+-- Comercios de REFERENCIA: negocios reales relevados de fuentes públicas (OpenStreetMap).
+-- No son adheridos, no participan de la asignación y no se muestran a compradores.
+CREATE TABLE IF NOT EXISTS reference_businesses (
+  id           TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  kind         TEXT NOT NULL,
+  address      TEXT,
+  locality     TEXT,
+  lat          REAL NOT NULL,
+  lng          REAL NOT NULL,
+  source       TEXT NOT NULL,
+  source_ref   TEXT,
+  pipeline_status TEXT NOT NULL DEFAULT 'sin_contactar'
+    CHECK (pipeline_status IN ('sin_contactar','contactado','en_negociacion','adherido','descartado')),
+  notes        TEXT,
+  imported_at  TEXT NOT NULL
 );
 
 -- Correos. UNIQUE(order_id, kind) garantiza un único correo de confirmación por pedido.

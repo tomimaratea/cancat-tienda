@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import { REJECTION_REASONS } from '../../config/defaults.js';
 import { Ctx } from '../../context.js';
 import { all, get } from '../../db/index.js';
 import { STATUS_LABEL } from '../../domain/states.js';
@@ -64,11 +65,12 @@ export function merchantRoutes(ctx: Ctx): Router {
       ${offers.length === 0 ? html`<p>No hay pedidos pendientes.</p>` : offers.map((o: any) => html`
         <div class="card"><p><strong>Zona:</strong> CP ${o.postal_code} ${o.locality ?? ''} · <strong>${o.delivery_method === 'envio' ? 'Envío a domicilio' : 'Retiro en el local'}</strong> · Responder antes de ${fmtDate(o.deadline_at)}</p>
         <ul>${o.items.map((i: any) => html`<li>${i.quantity} × ${i.name_snapshot} (${i.presentation_snapshot}) · ${i.sku}</li>`)}</ul>
-        <form method="post" action="/comercio/ofertas/${o.attempt_id}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
-          <div style="flex:1;min-width:200px"><label for="reason-${o.attempt_id}">Motivo (si rechazás)</label><input id="reason-${o.attempt_id}" name="reason"></div>
-          <button name="decision" value="aceptar">Aceptar y confirmar stock</button>
-          <button class="secondary" name="decision" value="sin_stock">Sin stock</button>
-          <button class="secondary" name="decision" value="rechazar">Rechazar</button>
+        <form method="post" action="/comercio/ofertas/${o.attempt_id}"><button name="decision" value="aceptar">Aceptar y confirmar stock</button></form>
+        <form method="post" action="/comercio/ofertas/${o.attempt_id}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px">
+          <div style="flex:1;min-width:200px"><label for="code-${o.attempt_id}">No puedo tomarlo porque…</label><select id="code-${o.attempt_id}" name="decision">
+            ${Object.entries(REJECTION_REASONS).map(([code, r]) => html`<option value="${code}">${r.label}</option>`)}</select></div>
+          <div style="flex:1;min-width:200px"><label for="reason-${o.attempt_id}">Detalle (opcional)</label><input id="reason-${o.attempt_id}" name="reason"></div>
+          <button class="secondary">Rechazar</button>
         </form></div>`)}
       <h2>Mis pedidos</h2>
       <div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Estado</th><th>Total</th><th>Factura</th><th></th></tr></thead><tbody>
@@ -82,7 +84,7 @@ export function merchantRoutes(ctx: Ctx): Router {
 
   r.post('/ofertas/:id', auth, async (req, res, next) => {
     const d = String(req.body.decision);
-    if (!['aceptar', 'rechazar', 'sin_stock'].includes(d)) return res.redirect(303, '/comercio/panel');
+    if (d !== 'aceptar' && d !== 'rechazar' && !(d in REJECTION_REASONS)) return res.redirect(303, '/comercio/panel');
     try {
       await respondToOffer(ctx, Number(req.params.id), res.locals.merchant.id, d as any, String(req.body.reason ?? '') || undefined);
       res.redirect(303, '/comercio/panel');
@@ -102,7 +104,8 @@ export function merchantRoutes(ctx: Ctx): Router {
       <h1>Pedido ${order.public_code}</h1>${errorsBox(msg)}
       <p>Estado: <strong>${STATUS_LABEL[order.status as keyof typeof STATUS_LABEL]}</strong> · ${order.delivery_estimate ?? ''}</p>
       <ul>${items.map((i: any) => html`<li>${i.quantity} × ${i.name_snapshot} (${i.presentation_snapshot}) · ${money(i.unit_price_cents * i.quantity)}</li>`)}</ul>
-      <p>Envío: ${money(order.shipping_cents)} · Total: <strong>${money(order.total_cents)}</strong></p>
+      <p>Envío: ${money(order.shipping_cents)} · Total cobrado al cliente: <strong>${money(order.total_cents)}</strong></p>
+      ${order.discount_cents ? html`<p class="small">Cupón ${order.coupon_code} (${order.origin}): descuento de ${money(order.discount_cents)} absorbido por ${order.discount_funded_by === 'cancat' ? 'CanCat, que te lo compensa' : order.discount_funded_by}.</p>` : ''}
       <div class="card"><h2>Comprador</h2>${buyer ? html`
         <p>${buyer.full_name}<br>${buyer.email} · ${buyer.phone}<br>DNI/CUIT: ${buyer.document_number ?? 'no informado'}
         ${buyer.street_address ? html`<br>Domicilio: ${buyer.street_address} (CP ${order.postal_code}) ${buyer.address_notes ?? ''}` : ''}</p>

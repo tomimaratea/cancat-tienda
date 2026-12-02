@@ -1,3 +1,4 @@
+import { REJECTION_REASONS, RejectionCode } from '../config/defaults.js';
 import { Ctx } from '../context.js';
 import { all, get, run, tx } from '../db/index.js';
 import { CandidateInput, evaluateCandidate, Evaluation, haversineKm, rankCandidates } from '../domain/ranking.js';
@@ -61,6 +62,7 @@ export function evaluateMerchantsForOrder(ctx: Ctx, orderId: string, active = or
       db, "SELECT MAX(responded_at) last FROM assignment_attempts WHERE merchant_id = ? AND outcome = 'aceptado'", m.id,
     )!;
     const snap = currentScore(ctx, m.id, active);
+    const logistics = logisticsFor(ctx, m, order, pc, items);
     const input: CandidateInput = {
       merchantId: m.id,
       status: m.status,
@@ -68,6 +70,8 @@ export function evaluateMerchantsForOrder(ctx: Ctx, orderId: string, active = or
       distanceKm: pc ? haversineKm(m, pc) : null,
       coverageRadiusKm: m.coverage_radius_km,
       supportsDeliveryMethod: order.delivery_method === 'envio' ? !!m.offers_delivery : !!m.offers_pickup,
+      logisticsOk: logistics.ok,
+      logisticsDetail: logistics.detail,
       items: items.map((i) => ({ productId: i.product_id, requested: i.quantity, ...availableStock(ctx, m.id, i.product_id, orderId) })),
       activeOrdersToday: load,
       dailyCapacity: m.daily_capacity,
@@ -79,6 +83,18 @@ export function evaluateMerchantsForOrder(ctx: Ctx, orderId: string, active = or
     };
     return evaluateCandidate(input, active.cfg, now);
   });
+}
+
+/** Para envíos: flota propia del comercio o cotización del operador logístico. */
+export function logisticsFor(ctx: Ctx, m: any, order: any, pc: any, items: { quantity: number }[]) {
+  if (order.delivery_method !== 'envio') return { ok: true, detail: 'retiro en local', costCents: 0 };
+  if (m.delivery_mode === 'propia') return { ok: true, detail: 'flota propia del comercio', costCents: m.shipping_cost_cents as number };
+  const q = ctx.logistics.quote({
+    originLat: m.lat, originLng: m.lng, destLat: pc?.lat ?? null, destLng: pc?.lng ?? null,
+    units: items.reduce((a, i) => a + i.quantity, 0),
+  });
+  if (q.result === 'ok') return { ok: true, detail: `${ctx.logistics.name}: ${q.costCents / 100} ARS`, costCents: q.costCents };
+  return { ok: false, detail: `${ctx.logistics.name}: ${q.detail}`, costCents: 0 };
 }
 
 export type OfferResult =
@@ -156,9 +172,11 @@ export async function respondToOffer(
   ctx: Ctx,
   attemptId: number,
   merchantId: string,
-  decision: 'aceptar' | 'rechazar' | 'sin_stock',
+  decision: 'aceptar' | 'rechazar' | RejectionCode,
   reason?: string,
 ): Promise<'aceptado' | 'rechazado' | 'sin_stock'> {
+  const code: RejectionCode | null = decision === 'aceptar' ? null : decision === 'rechazar' ? 'otro' : decision;
+  if (code && !(code in REJECTION_REASONS)) throw new OfferError('Motivo inválido');
   const outcome = tx(ctx.db, () => {
     const att = get<any>(ctx.db, 'SELECT * FROM assignment_attempts WHERE id = ?', attemptId);
     if (!att || att.merchant_id !== merchantId) throw new OfferError('Oferta inexistente');
@@ -169,10 +187,10 @@ export async function respondToOffer(
     if (order.status !== ORDER_STATUS.BUSCANDO_COMERCIO) throw new OfferError('El pedido ya no está disponible');
     const nowIso = now.toISOString();
 
-    if (decision !== 'aceptar') {
-      const out = decision === 'sin_stock' ? 'sin_stock' : 'rechazado';
-      run(ctx.db, 'UPDATE assignment_attempts SET outcome = ?, reason = ?, responded_at = ? WHERE id = ?', out, reason ?? null, nowIso, attemptId);
-      logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: out, motivo: reason ?? null });
+    if (code) {
+      const out = REJECTION_REASONS[code].cuentaComoStock ? 'sin_stock' : 'rechazado';
+      run(ctx.db, 'UPDATE assignment_attempts SET outcome = ?, reason_code = ?, reason = ?, responded_at = ? WHERE id = ?', out, code, reason ?? null, nowIso, attemptId);
+      logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: out, motivo: code, detalle: reason ?? null });
       return out;
     }
 
@@ -180,7 +198,7 @@ export async function respondToOffer(
     const short = items.filter((i) => availableStock(ctx, merchantId, i.product_id, order.id).available < i.quantity);
     if (short.length) {
       run(
-        ctx.db, 'UPDATE assignment_attempts SET outcome = ?, reason = ?, responded_at = ? WHERE id = ?',
+        ctx.db, "UPDATE assignment_attempts SET outcome = ?, reason_code = 'sin_stock', reason = ?, responded_at = ? WHERE id = ?",
         'sin_stock', `Aceptó sin stock suficiente registrado (${short.map((s) => s.product_id).join(', ')})`, nowIso, attemptId,
       );
       logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: 'sin_stock' });
@@ -198,17 +216,27 @@ export async function respondToOffer(
         order.id, merchantId, i.product_id, i.quantity, resExpires,
       );
     }
-    const shipping = order.delivery_method === 'envio' ? m.shipping_cost_cents : 0;
+    const pc = get<any>(ctx.db, 'SELECT * FROM postal_codes WHERE code = ?', order.postal_code);
+    const log = logisticsFor(ctx, m, order, pc, items);
+    if (!log.ok) {
+      releaseReservations(ctx, order.id);
+      run(ctx.db, "UPDATE assignment_attempts SET outcome = 'rechazado', reason_code = 'sin_logistica', reason = ?, responded_at = ? WHERE id = ?", log.detail, nowIso, attemptId);
+      logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: 'rechazado', motivo: 'sin_logistica' });
+      return 'rechazado' as const;
+    }
+    const shipping = log.costCents;
     const estimate =
       order.delivery_method === 'envio'
-        ? `Envío a domicilio: entre ${m.delivery_days_min} y ${m.delivery_days_max} días hábiles desde la confirmación.`
+        ? m.delivery_mode === 'tercerizada'
+          ? `Envío a domicilio por operador logístico contratado por el vendedor: dentro de las 24 a 48 horas hábiles desde la confirmación.`
+          : `Envío a domicilio con reparto propio del vendedor: entre ${m.delivery_days_min} y ${m.delivery_days_max} días hábiles desde la confirmación.`
         : `Retiro en ${m.pickup_address}: listo dentro de ${m.pickup_ready_hours} horas desde la confirmación.`;
     run(ctx.db, "UPDATE assignment_attempts SET outcome = 'aceptado', reason = ?, responded_at = ? WHERE id = ?", reason ?? null, nowIso, attemptId);
     logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: 'aceptado' });
     transition(ctx, order.id, ORDER_STATUS.ACEPTADO_POR_COMERCIO, `comercio:${merchantId}`, {
       assigned_merchant_id: merchantId,
       shipping_cents: shipping,
-      total_cents: order.subtotal_cents + shipping,
+      total_cents: order.subtotal_cents - order.discount_cents + shipping,
       delivery_estimate: estimate,
       reservation_expires_at: resExpires,
     });
@@ -230,13 +258,13 @@ export function releaseReservations(ctx: Ctx, orderId: string) {
  *  - vence ofertas sin respuesta y pasa al siguiente comercio;
  *  - vence reservas de pedidos aceptados que el cliente no pagó.
  */
-export async function processTimeouts(ctx: Ctx): Promise<{ expiredOffers: number; expiredReservations: number }> {
+export async function processTimeouts(ctx: Ctx): Promise<{ expiredOffers: number; expiredReservations: number; shipmentsAdvanced: number }> {
   const nowIso = ctx.clock.now().toISOString();
   const expired = all<any>(
     ctx.db, "SELECT id, order_id, merchant_id FROM assignment_attempts WHERE outcome = 'pendiente' AND deadline_at < ?", nowIso,
   );
   for (const a of expired) {
-    run(ctx.db, "UPDATE assignment_attempts SET outcome = 'sin_respuesta', responded_at = ?, reason = 'Plazo vencido' WHERE id = ? AND outcome = 'pendiente'", nowIso, a.id);
+    run(ctx.db, "UPDATE assignment_attempts SET outcome = 'sin_respuesta', reason_code = 'sin_respuesta', responded_at = ?, reason = 'Plazo vencido' WHERE id = ? AND outcome = 'pendiente'", nowIso, a.id);
     logEvent(ctx, a.order_id, 'oferta_vencida', 'sistema', { merchant_id: a.merchant_id });
     await offerNext(ctx, a.order_id);
   }
@@ -253,7 +281,8 @@ export async function processTimeouts(ctx: Ctx): Promise<{ expiredOffers: number
       transition(ctx, o.id, ORDER_STATUS.CANCELADO, 'sistema', { cancel_reason: CANCEL_REASON.RESERVA_VENCIDA });
     });
   }
-  return { expiredOffers: expired.length, expiredReservations: stale.length };
+  const shipped = advanceSimulatedShipments(ctx);
+  return { expiredOffers: expired.length, expiredReservations: stale.length, shipmentsAdvanced: shipped };
 }
 
 export function describeAttemptsForAdmin(ctx: Ctx, orderId: string) {
@@ -268,3 +297,32 @@ export function describeAttemptsForAdmin(ctx: Ctx, orderId: string) {
 }
 
 export { money };
+
+/** Solo con el operador simulado: avanza los envíos según su línea de tiempo ficticia. */
+export function advanceSimulatedShipments(ctx: Ctx): number {
+  const step = ctx.logistics.nextSimulatedStep?.bind(ctx.logistics);
+  if (!step) return 0;
+  const now = ctx.clock.now();
+  let n = 0;
+  for (const s of all<any>(ctx.db, "SELECT * FROM shipments WHERE is_simulated = 1 AND status IN ('retirado','en_camino')")) {
+    let status = s.status;
+    let at = Date.parse(s.updated_at);
+    for (let next = step(status); next && at + next.afterMinutes * 60_000 <= now.getTime(); next = step(status)) {
+      at += next.afterMinutes * 60_000;
+      status = next.status;
+      const iso = new Date(at).toISOString();
+      tx(ctx.db, () => {
+        run(ctx.db, 'UPDATE shipments SET status = ?, updated_at = ? WHERE order_id = ?', status, iso, s.order_id);
+        run(ctx.db, 'INSERT INTO shipment_events (order_id, status, detail, created_at) VALUES (?, ?, ?, ?)', s.order_id, status, 'Evento simulado (demo)', iso);
+        if (status === 'entregado') {
+          const o = get<any>(ctx.db, 'SELECT status FROM orders WHERE id = ?', s.order_id);
+          if (o?.status === ORDER_STATUS.ENVIADO) {
+            transition(ctx, s.order_id, ORDER_STATUS.ENTREGADO, `logistica:${ctx.logistics.name}`, { delivered_at: iso });
+          }
+        }
+      });
+      n++;
+    }
+  }
+  return n;
+}

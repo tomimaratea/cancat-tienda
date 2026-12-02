@@ -1,0 +1,86 @@
+<title>Demo tienda CanCat</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* VOICE work: herramienta de prueba para el equipo de CanCat
+   IDEA dos pantallas lado a lado, como tener abierto el sitio del cliente y el back office
+   PICTURE la propia app funcionando en ambos paneles, con datos simulados de 14 días
+   COLOUR tokens de la tienda (crema, tinta, naranja CanCat), barra superior en tinta
+   TYPE system-ui, igual que la tienda
+   LAYOUT laptop: dos paneles 50/50 bajo una barra; teléfono: un panel con selector */
+html,body{height:100%}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg,#fbf8f4);color:var(--ink,#2b2a28);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+.shell{display:grid;grid-template-rows:auto 1fr;height:100%}
+.bar{background:#2b2a28;color:#fbf8f4;padding:10px max(2vw,16px,env(safe-area-inset-left,0px));padding-top:calc(10px + env(safe-area-inset-top,0px));display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.bar strong{font-size:17px}.bar .tag{background:#ffd27a;color:#3b2a00;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600}
+.bar .note{font-size:13px;opacity:.85;flex:1 1 260px}
+.bar button{background:transparent;color:#fbf8f4;border:1px solid #6b665f;border-radius:8px;padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
+.switch{display:none;gap:4px}
+.switch button[aria-pressed=true]{background:#d4572a;border-color:#d4572a;color:#fff}
+.panes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0}
+.pane{display:grid;grid-template-rows:auto 1fr;min-height:0;border-right:1px solid var(--line,#e7e1d8)}
+.pane-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--card,#fff);border-bottom:1px solid var(--line,#e7e1d8)}
+.pane-head h2{font-size:14px;margin:0 8px 0 0}
+.pane-head button{font:inherit;font-size:13px;padding:5px 9px;border-radius:7px;border:1px solid var(--line,#e7e1d8);background:transparent;color:var(--ink,#2b2a28);cursor:pointer}
+.pane-head button:hover{border-color:#d4572a}
+.pane-url{font:12px ui-monospace,monospace;color:var(--muted,#6b665f);margin-left:auto;overflow-wrap:anywhere}
+.pane-body{overflow:auto;min-height:0}
+#boot{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg,#fbf8f4);z-index:9}
+#boot div{text-align:center;max-width:420px;padding:16px}
+@media (max-width:1100px){
+  .switch{display:flex}
+  .panes{grid-template-columns:minmax(0,1fr)}
+  body[data-view="0"] #pane-right,body:not([data-view]) #pane-right{display:none}
+  body[data-view="1"] #pane-left{display:none}
+  .pane-url{display:none}
+}
+</style>
+<div class="shell">
+  <div class="bar">
+    <strong>CanCat</strong><span class="tag">DEMO</span>
+    <span class="note">Comercios, compradores, pagos y envíos ficticios. Todo corre en tu navegador; no se compra ni se envía nada real.</span>
+    <div class="switch" role="group" aria-label="Vista">
+      <button type="button" id="sw0" aria-pressed="true">Cliente</button>
+      <button type="button" id="sw1" aria-pressed="false">CanCat / comercio</button>
+    </div>
+    <button type="button" id="reset">Reiniciar demo</button>
+  </div>
+  <div class="panes">
+    <section class="pane" id="pane-left" aria-label="Vista del cliente">
+      <div class="pane-head">
+        <h2>Lo que ve el cliente</h2>
+        <button type="button" data-back="0" aria-label="Atrás">←</button>
+        <button type="button" data-go="/" data-pane="0">Tienda</button>
+        <button type="button" data-go="/carrito" data-pane="0">Carrito</button>
+        <button type="button" data-go="/ayuda" data-pane="0">Atención</button>
+        <button type="button" data-go="/arrepentimiento" data-pane="0">Arrepentimiento</button>
+        <span class="pane-url"></span>
+      </div>
+      <div class="pane-body"></div>
+    </section>
+    <section class="pane" id="pane-right" aria-label="Vista de CanCat y comercios">
+      <div class="pane-head">
+        <h2>CanCat y comercios</h2>
+        <button type="button" data-back="1" aria-label="Atrás">←</button>
+        <button type="button" data-go="/admin" data-pane="1">Tablero</button>
+        <button type="button" data-go="/admin/pedidos" data-pane="1">Pedidos</button>
+        <button type="button" data-go="/admin/prospectos" data-pane="1">Prospectos</button>
+        <button type="button" data-go="/comercio" data-pane="1">Portal comercio</button>
+        <button type="button" data-go="/admin/correos" data-pane="1">Correos</button>
+        <span class="pane-url"></span>
+      </div>
+      <div class="pane-body"></div>
+    </section>
+  </div>
+</div>
+<div id="boot"><div><p><strong>Preparando la demo de CanCat…</strong></p><p id="boot-status">Cargando…</p></div></div>
+<script>
+{
+  const sw = [document.getElementById('sw0'), document.getElementById('sw1')];
+  sw.forEach((b, i) => b.addEventListener('click', () => {
+    document.body.dataset.view = String(i);
+    sw.forEach((x, j) => x.setAttribute('aria-pressed', String(i === j)));
+  }));
+}
+</script>
+<script>/*APP_JS*/</script>

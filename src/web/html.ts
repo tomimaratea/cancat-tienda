@@ -32,9 +32,10 @@ export function html(strings: TemplateStringsArray, ...values: unknown[]): Raw {
   return new Raw(out);
 }
 
-const CSS = `
+export const CSS = `
 :root{--bg:#fbf8f4;--card:#fff;--ink:#2b2a28;--muted:#6b665f;--line:#e7e1d8;--brand:#d4572a;--brand-ink:#fff;--ok:#2f7d4f;--warn:#a86a00;--bad:#b3261e;--demo:#fff3c4;--demo-ink:#5c4400}
-@media (prefers-color-scheme: dark){:root{--bg:#1b1a18;--card:#252321;--ink:#f1ede7;--muted:#b3ada4;--line:#3a3733;--brand:#ef7a4c;--brand-ink:#1b1a18;--ok:#6fcf97;--warn:#f2c14e;--bad:#ff8a80;--demo:#3d3418;--demo-ink:#f7e3a1}}
+@media (prefers-color-scheme: dark){:root:not([data-theme=light]){--bg:#1b1a18;--card:#252321;--ink:#f1ede7;--muted:#b3ada4;--line:#3a3733;--brand:#ef7a4c;--brand-ink:#1b1a18;--ok:#6fcf97;--warn:#f2c14e;--bad:#ff8a80;--demo:#3d3418;--demo-ink:#f7e3a1}}
+:root[data-theme=dark]{--bg:#1b1a18;--card:#252321;--ink:#f1ede7;--muted:#b3ada4;--line:#3a3733;--brand:#ef7a4c;--brand-ink:#1b1a18;--ok:#6fcf97;--warn:#f2c14e;--bad:#ff8a80;--demo:#3d3418;--demo-ink:#f7e3a1}
 *{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
 a{color:var(--brand)}main{max-width:1040px;margin:0 auto;padding:16px}
 header.top{background:var(--card);border-bottom:1px solid var(--line)}
@@ -58,6 +59,11 @@ table{width:100%;border-collapse:collapse;background:var(--card)}th,td{text-alig
 .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media (max-width:720px){.two{grid-template-columns:1fr}}
 footer{border-top:1px solid var(--line);margin-top:32px;padding:16px;font-size:14px;color:var(--muted)}
 footer .in{max-width:1040px;margin:0 auto;display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin:16px 0}.tile{padding:12px}.kpi{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.grid-wide{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px;margin-top:16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.demo-panel{border-color:var(--brand)}
+.bar-row{display:grid;grid-template-columns:minmax(120px,40%) 1fr 32px;gap:8px;align-items:center;margin:6px 0;font-size:14px}.bar-track{background:var(--line);border-radius:4px;height:12px;overflow:hidden}.bar{display:block;height:100%;background:var(--brand);border-radius:0 4px 4px 0}.bar-value{text-align:right;font-variant-numeric:tabular-nums}
+td,th{font-variant-numeric:tabular-nums}
 pre{white-space:pre-wrap;word-break:break-word;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:13px}
 `;
 
@@ -72,7 +78,7 @@ export interface LayoutOpts {
 export function layout(opts: LayoutOpts, body: Raw): string {
   const nav =
     opts.section === 'admin'
-      ? html`<a href="/admin">Pedidos</a><a href="/admin/comercios">Comercios</a><a href="/admin/config">Asignación</a><a href="/admin/atencion">Atención</a><a href="/admin/arrepentimientos">Arrepentimientos</a><a href="/admin/correos">Correos</a><a href="/admin/integraciones">Integraciones</a>`
+      ? html`<a href="/admin">Tablero</a><a href="/admin/pedidos">Pedidos</a><a href="/admin/comercios">Comercios</a><a href="/admin/config">Asignación</a><a href="/admin/atencion">Atención</a><a href="/admin/arrepentimientos">Arrepentimientos</a><a href="/admin/correos">Correos</a><a href="/admin/prospectos">Prospectos</a><a href="/admin/integraciones">Integraciones</a>`
       : opts.section === 'comercio'
         ? html`<a href="/comercio">Portal de comercios</a>`
         : html`<a href="/">Catálogo</a><a href="/carrito">Carrito${opts.cartCount ? ` (${opts.cartCount})` : ''}</a><a href="/ayuda">Atención al cliente</a>`;

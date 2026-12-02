@@ -113,6 +113,7 @@ export function storeRoutes(ctx: Ctx): Router {
         <label for="email">Correo electrónico</label><input id="email" name="email" type="email" required value="${values.email ?? ''}" autocomplete="email">
         <label for="phone">Teléfono</label><input id="phone" name="phone" required value="${values.phone ?? ''}" autocomplete="tel">
         <label for="documentNumber">DNI o CUIT (opcional, para la factura)</label><input id="documentNumber" name="documentNumber" value="${values.documentNumber ?? ''}">
+        <label for="couponCode">Código de descuento (opcional)</label><input id="couponCode" name="couponCode" value="${values.couponCode ?? ''}" placeholder="Ej.: El Cantón">
         <label class="inline"><input type="checkbox" name="privacyAcknowledged" value="1" ${raw(values.privacyAcknowledged ? 'checked' : '')}>
           <span>Leí el <a href="/legales/privacidad" target="_blank">aviso de privacidad</a>. Entiendo que mis datos se comparten solo con el comercio que acepte vender mi pedido, para venderlo, facturarlo y entregarlo.</span></label>
         <label class="inline"><input type="checkbox" name="marketingConsent" value="1" ${raw(values.marketingConsent ? 'checked' : '')}>
@@ -136,6 +137,7 @@ export function storeRoutes(ctx: Ctx): Router {
       documentNumber: String(b.documentNumber ?? ''), postalCode: String(b.postalCode ?? ''),
       streetAddress: String(b.streetAddress ?? ''), addressNotes: String(b.addressNotes ?? ''),
       deliveryMethod: b.deliveryMethod === 'retiro' ? 'retiro' as const : 'envio' as const,
+      couponCode: String(b.couponCode ?? ''),
       marketingConsent: b.marketingConsent === '1', privacyAcknowledged: b.privacyAcknowledged === '1',
     };
     try {
@@ -224,6 +226,7 @@ export function storeRoutes(ctx: Ctx): Router {
         <h2>Productos</h2>${itemsTable}
         <div class="card"><table>
           <tr><th>Subtotal productos</th><td>${money(order.subtotal_cents)}</td></tr>
+          ${order.discount_cents ? html`<tr><th>Descuento cupón ${order.coupon_code}</th><td>-${money(order.discount_cents)}</td></tr>` : ''}
           <tr><th>${order.delivery_method === 'envio' ? 'Costo de envío' : 'Retiro en el comercio'}</th><td>${money(order.shipping_cents)}</td></tr>
           <tr><th>Precio final</th><td class="price">${money(order.total_cents)}</td></tr></table>
           <p class="small muted">Precios en pesos, IVA incluido. No hay otros cargos de CanCat.</p></div>
@@ -262,7 +265,7 @@ export function storeRoutes(ctx: Ctx): Router {
         ? html`El vendedor informó la factura ${invoice.invoice_type} ${invoice.invoice_number} (${fmtDate(invoice.informed_at)}).`
         : html`La emite ${seller?.legal_name}. Todavía no fue informada.`}</p>
       <h2>Pago</h2><p>${order.payment_provider === 'demo' ? 'Simulado (demo): no se movió dinero real.' : order.payment_status}</p></div></div>
-      <h2>Productos</h2>${itemsTable}<p class="price">Total ${money(order.total_cents)}</p>
+      <h2>Productos</h2>${itemsTable}${order.discount_cents ? html`<p>Descuento cupón ${order.coupon_code}: -${money(order.discount_cents)}</p>` : ''}<p class="price">Total ${money(order.total_cents)}</p>
       <p><a class="btn secondary" href="/ayuda?pedido=${order.public_code}">Consultas o reclamos</a> <a class="btn secondary" href="/arrepentimiento?pedido=${order.public_code}">Arrepentimiento</a></p>`);
   }
 

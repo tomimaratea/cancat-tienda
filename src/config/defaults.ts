@@ -15,6 +15,24 @@ export const SCORE_FACTORS = [
 ] as const;
 export type ScoreFactor = (typeof SCORE_FACTORS)[number];
 
+/**
+ * Motivos codificados por los que un comercio no toma un pedido.
+ * `cuentaComoStock` = el motivo afecta el factor de inventario (confiabilidad del stock declarado).
+ * Los demás afectan solo la tasa de aceptación. Ninguno se relaciona con precios.
+ */
+export const REJECTION_REASONS = {
+  sin_stock: { label: 'Sin stock suficiente', cuentaComoStock: true },
+  producto_danado_o_vencido: { label: 'Producto dañado o vencido', cuentaComoStock: true },
+  sin_logistica: { label: 'Sin repartidor / logística disponible', cuentaComoStock: false },
+  capacidad_completa: { label: 'Capacidad del día completa', cuentaComoStock: false },
+  fuera_de_horario: { label: 'Fuera del horario de atención', cuentaComoStock: false },
+  zona_no_cubierta_hoy: { label: 'No llega a esa zona hoy', cuentaComoStock: false },
+  local_cerrado_imprevisto: { label: 'Local cerrado / imprevisto operativo', cuentaComoStock: false },
+  otro: { label: 'Otro (detallar)', cuentaComoStock: false },
+} as const;
+export type RejectionCode = keyof typeof REJECTION_REASONS;
+export const NO_RESPONSE_LABEL = 'Sin respuesta en plazo';
+
 export interface AssignmentConfig {
   /** Pesos de cada factor del puntaje. Deben sumar 1. */
   weights: Record<ScoreFactor, number>;

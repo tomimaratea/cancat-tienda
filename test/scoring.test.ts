@@ -43,7 +43,7 @@ describe('puntaje', () => {
 
 const base = (over: Partial<CandidateInput>): CandidateInput => ({
   merchantId: 'x', status: 'activo', coversPostalCode: true, distanceKm: 2, coverageRadiusKm: 5,
-  supportsDeliveryMethod: true, items: [{ productId: 'p', requested: 1, available: 3, offered: true, updatedAt: '2026-12-01T10:00:00Z' }],
+  supportsDeliveryMethod: true, logisticsOk: true, items: [{ productId: 'p', requested: 1, available: 3, offered: true, updatedAt: '2026-12-01T10:00:00Z' }],
   activeOrdersToday: 0, dailyCapacity: 5, alreadyAttempted: false, score: 80, scoreSnapshotId: 1,
   acceptedInRotationWindow: 0, lastAssignedAt: null, ...over,
 });
@@ -81,15 +81,15 @@ describe('asignación en la base', () => {
 
   it('el volumen mayorista no cambia el puntaje', () => {
     const ctx = setup();
-    const before = recalculateScore(ctx, 'm-demo-caballito').score;
-    run(ctx.db, "UPDATE merchants SET wholesale_volume_12m_cents = 999999999999, wholesale_tier = 'Diamante' WHERE id = 'm-demo-caballito'");
-    expect(recalculateScore(ctx, 'm-demo-caballito').score).toBe(before);
+    const before = recalculateScore(ctx, 'm-demo-garin').score;
+    run(ctx.db, "UPDATE merchants SET wholesale_volume_12m_cents = 999999999999, wholesale_tier = 'Diamante' WHERE id = 'm-demo-garin'");
+    expect(recalculateScore(ctx, 'm-demo-garin').score).toBe(before);
   });
 
   it('el comercio con más volumen mayorista pero peor desempeño no es el primero', async () => {
     const ctx = setup();
-    const { id } = await placeOrder(ctx, [['p-correa', 1]], (await import('./helpers.js')).buyer({ postalCode: '1405' }));
-    // Para CP 1405 cubren Caballito (Oro, mucho volumen) y el suspendido. El suspendido no es elegible.
+    const { id } = await placeOrder(ctx, [['p-correa', 1]], (await import('./helpers.js')).buyer({ postalCode: '1667' }));
+    // Para CP 1667 cubren Garín (Oro, mucho volumen) y el suspendido. El suspendido no es elegible.
     const run1 = get<any>(ctx.db, 'SELECT * FROM assignment_runs WHERE order_id = ?', id);
     const evals = JSON.parse(run1.evaluation_json).candidatos;
     const susp = evals.find((e: any) => e.merchantId === 'm-demo-suspendido');
@@ -112,8 +112,8 @@ describe('asignación en la base', () => {
 
   it('reparte pedidos entre comercios equivalentes', async () => {
     const ctx = setup();
-    // Igualar desempeño de Palermo y Belgrano.
-    run(ctx.db, "UPDATE merchant_metric_history SET offers=100, accepted_in_time=95, stock_failures=2, fulfilled=90, fulfilled_on_time=88, attributable_incidents=1, tickets=10, tickets_resolved_in_sla=10, inventory_days=90, inventory_days_fresh=88 WHERE merchant_id IN ('m-demo-palermo','m-demo-belgrano')");
+    // Igualar desempeño de Escobar y Maschwitz.
+    run(ctx.db, "UPDATE merchant_metric_history SET offers=100, accepted_in_time=95, stock_failures=2, fulfilled=90, fulfilled_on_time=88, attributable_incidents=1, tickets=10, tickets_resolved_in_sla=10, inventory_days=90, inventory_days_fresh=88 WHERE merchant_id IN ('m-demo-escobar','m-demo-maschwitz')");
     const winners: string[] = [];
     for (let i = 0; i < 4; i++) {
       winners.push(await acceptAndPay(ctx));

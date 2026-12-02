@@ -6,7 +6,7 @@ import { merchantRoutes } from './routes/merchant.js';
 import { storeRoutes } from './routes/store.js';
 import { html, layout } from './html.js';
 
-export function createApp(ctx: Ctx, opts: { adminToken?: string } = {}) {
+export function createApp(ctx: Ctx, opts: { adminToken?: string; openAdmin?: boolean } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.urlencoded({ extended: false, limit: '64kb' }));
@@ -19,7 +19,7 @@ export function createApp(ctx: Ctx, opts: { adminToken?: string } = {}) {
   });
   app.use('/', careRoutes(ctx));
   app.use('/comercio', merchantRoutes(ctx));
-  app.use('/admin', adminRoutes(ctx, opts.adminToken));
+  app.use('/admin', adminRoutes(ctx, opts.adminToken, opts.openAdmin));
   app.use('/', storeRoutes(ctx));
   app.use((_req, res) => {
     res.status(404).send(layout({ title: 'No encontrado', demo: ctx.demoMode }, html`<h1>Página no encontrada</h1><p><a href="/">Volver a la tienda</a></p>`));

@@ -20,7 +20,8 @@ DEMO_MODE=true PAYMENT_PROVIDER=demo ADMIN_TOKEN=elegí-uno npm start
 # http://localhost:3000            tienda
 # http://localhost:3000/comercio   portal de comercios (demo, sin contraseña)
 # http://localhost:3000/admin      administración (pide ADMIN_TOKEN)
-npm test                           # 29 tests
+npm test                           # 37 tests
+npm run build:demo                 # demo navegable en dist/demo/index.html
 npm run typecheck
 ```
 
@@ -30,6 +31,31 @@ npm run typecheck
 | `PAYMENT_PROVIDER` | `pendiente` (por defecto) / `demo` | `pendiente` no cobra y no confirma ventas; `demo` simula pagos sin dinero real |
 | `ADMIN_TOKEN` | texto | Sin valor, `/admin` queda deshabilitado |
 | `DB_PATH` | ruta | Archivo SQLite (por defecto `./data/cancat.sqlite`) |
+| `LOGISTICS_PROVIDER` | `pendiente` (por defecto) / `simulada` | Operador logístico para comercios con envío tercerizado |
+| `DEMO_SIMULATE` | `true` / otro | Genera 30 pedidos simulados al cargar la demo |
+
+### Demo navegable (sin servidor)
+
+`npm run build:demo` genera `dist/demo/index.html`: la misma app (rutas, servicios y SQLite vía
+sql.js/WebAssembly) corriendo en el navegador, con dos paneles (cliente y CanCat/comercio), 30
+pedidos simulados de 14 días y el simulador en el tablero. El estado queda solo en ese navegador.
+
+## Zona piloto, cupones y logística
+
+- **Zona:** 15 km alrededor de El Cantón (Escobar). Los comercios adheridos de la demo son
+  ficticios. `/admin/prospectos` lista 14 pet shops y veterinarias **reales** relevados de
+  OpenStreetMap como *prospectos no adheridos*: no reciben pedidos ni se muestran a compradores.
+- **Cupones de origen:** `SANMATIAS`, `ELCANTON`, `PUERTOS` (se aceptan con tildes y espacios), 15 %
+  sobre productos. Registran `orders.origin`. **El descuento lo absorbe CanCat** y compensa al
+  comercio (`discount_funded_by = 'cancat'`).
+- **Motivos de rechazo codificados:** sin stock, producto dañado o vencido, sin
+  repartidor/logística, capacidad completa, fuera de horario, no llega a la zona hoy, local
+  cerrado, otro, además de "sin respuesta en plazo". Solo los de stock afectan el factor de inventario.
+- **Logística:** reparto propio o tercerizado por comercio. El operador va detrás de
+  `LogisticsProvider` (pendiente / simulado). Ver [docs/logistica.md](docs/logistica.md).
+- **Tablero** (`/admin`): indicadores, comercios con aceptaciones y rechazos por motivo, tiempos
+  de respuesta, ventas, entregas a tiempo y reclamos; motivos de no aceptación; origen por cupón;
+  recorrido de asignación de cada pedido; reclamos y resoluciones; y simulador con reloj de demo.
 
 ## Arquitectura
 

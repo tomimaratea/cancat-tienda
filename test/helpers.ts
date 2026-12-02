@@ -2,6 +2,7 @@ import { openDb, get, run } from '../src/db/index.js';
 import { makeCtx, Ctx } from '../src/context.js';
 import { seedDemo } from '../src/db/seed.js';
 import { DemoPaymentGateway, PaymentGateway } from '../src/integrations/payments.js';
+import { SimulatedLogisticsProvider } from '../src/integrations/logistics.js';
 import { ensureCart, setCartItem, createOrderFromCart, CheckoutInput } from '../src/services/orders.js';
 
 export class TestClock {
@@ -14,7 +15,7 @@ export class TestClock {
 export function setup(opts: { payments?: PaymentGateway; seed?: boolean } = {}) {
   const db = openDb(':memory:');
   const clock = new TestClock();
-  const ctx: Ctx & { clock: TestClock } = makeCtx(db, { clock, payments: opts.payments ?? new DemoPaymentGateway(), demoMode: true }) as any;
+  const ctx: Ctx & { clock: TestClock } = makeCtx(db, { clock, payments: opts.payments ?? new DemoPaymentGateway(), logistics: new SimulatedLogisticsProvider(), demoMode: true }) as any;
   if (opts.seed !== false) seedDemo(ctx);
   return ctx;
 }
@@ -24,7 +25,7 @@ export const buyer = (over: Partial<CheckoutInput> = {}): CheckoutInput => ({
   email: 'compradora@ejemplo.invalid',
   phone: '11 5555 0000',
   documentNumber: '00000000',
-  postalCode: '1425',
+  postalCode: '1623',
   streetAddress: 'Calle Falsa 123',
   deliveryMethod: 'envio',
   marketingConsent: false,
