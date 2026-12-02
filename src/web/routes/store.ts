@@ -8,16 +8,9 @@ import {
   alternativeNoticeAvailable, alternativeNoticeRequest, BuyerInput, cancelBeforePayment, createOrderFromCart, customerOrderView,
   ensureCart, findOrderByToken, getCart, payAndConfirm, PaymentFlowError, requestAlternativeNotice, setCartItem, ValidationError,
 } from '../../services/orders.js';
+import { activeCatalogFilters, networkStock as catalogNetworkStock, searchCatalog, Sort, SORTS } from '../../services/catalog.js';
 import { cfg, errorsBox, fmtDate, html, layout, raw, Raw, steps } from '../html.js';
 import { cookies, setCookie } from '../cookies.js';
-
-type Sort = 'relevancia' | 'nombre' | 'precio_asc' | 'precio_desc';
-const SORTS: Record<Sort, string> = {
-  relevancia: 'Destacados',
-  nombre: 'Nombre (A-Z)',
-  precio_asc: 'Precio: menor a mayor',
-  precio_desc: 'Precio: mayor a menor',
-};
 
 export function storeRoutes(ctx: Ctx): Router {
   const r = Router();
@@ -28,73 +21,67 @@ export function storeRoutes(ctx: Ctx): Router {
   const page = (req: Request, title: string, body: Raw, extra: { refreshSeconds?: number; query?: string } = {}) =>
     layout({ title, demo: ctx.demoMode, cartCount: cartCount(req), section: 'tienda', ...extra }, body);
 
-  /** Unidades ofrecidas por comercios activos de la red (dato operativo real del sistema, sin inventar). */
-  const networkStock = () => {
-    const m = new Map<string, number>();
-    for (const row of all<any>(
-      ctx.db,
-      `SELECT i.product_id, SUM(i.quantity) q FROM merchant_inventory i JOIN merchants m ON m.id = i.merchant_id
-        WHERE m.status = 'activo' AND i.offered = 1 GROUP BY i.product_id`,
-    )) m.set(row.product_id, row.q);
-    return m;
-  };
+  const networkStock = () => catalogNetworkStock(ctx);
 
   const availability = (stock: Map<string, number>, productId: string) =>
     (stock.get(productId) ?? 0) > 0
-      ? html`<span class="avail ok">Hay comercios con stock. Se confirma según tu zona.</span>`
-      : html`<span class="avail warn">Sin stock en la red por ahora</span>`;
+      ? html`<span class="avail ok">Hay comercios con stock actualizado. Se confirma según tu zona.</span>`
+      : html`<span class="avail warn">Sin stock confirmado en la red por ahora</span>`;
 
   // ---------- Catálogo ----------
 
   r.get('/', (req, res) => {
-    const q = String(req.query.q ?? '').trim().slice(0, 80);
-    const especie = ['perro', 'gato'].includes(String(req.query.especie)) ? String(req.query.especie) : '';
-    const categorias = all<any>(ctx.db, 'SELECT DISTINCT category FROM products WHERE active = 1 AND category IS NOT NULL ORDER BY category').map((c) => c.category as string);
-    const categoria = categorias.includes(String(req.query.categoria)) ? String(req.query.categoria) : '';
-    const orden: Sort = (String(req.query.orden) in SORTS ? String(req.query.orden) : 'relevancia') as Sort;
-
-    const where = ['active = 1'];
-    const args: any[] = [];
-    if (q) {
-      where.push("(name LIKE ? ESCAPE '\\' OR presentation LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\' OR sku LIKE ? ESCAPE '\\')");
-      const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      args.push(like, like, like, like);
-    }
-    if (especie) { where.push("species IN (?, 'ambos')"); args.push(especie); }
-    if (categoria) { where.push('category = ?'); args.push(categoria); }
-    const orderBy = { relevancia: 'rowid', nombre: 'name', precio_asc: 'price_cents, name', precio_desc: 'price_cents DESC, name' }[orden];
-    const products = all<any>(ctx.db, `SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY ${orderBy}`, ...args);
+    const { filters: f, products, categorias, priceBounds, notices } = searchCatalog(ctx, req.query as Record<string, unknown>);
     const stock = networkStock();
-    const filtered = Boolean(q || especie || categoria);
+    const pesos = (n: number) => money(n * 100).replace(/,00$/, '');
+    const active = activeCatalogFilters(f, pesos);
+    const refPrice = STORE_CONFIG.pricesAreReference;
 
     const qs = (over: Record<string, string>) => {
       const p = new URLSearchParams();
-      const v = { q, especie, categoria, orden: orden === 'relevancia' ? '' : orden, ...over };
+      const v: Record<string, string> = {
+        q: f.q, especie: f.especie, categoria: f.categoria,
+        precio_min: f.precioMin === null ? '' : String(f.precioMin),
+        precio_max: f.precioMax === null ? '' : String(f.precioMax),
+        orden: f.orden === 'relevancia' ? '' : f.orden, ...over,
+      };
       for (const [k, val] of Object.entries(v)) if (val) p.set(k, val);
       const s = p.toString();
       return s ? `/?${s}` : '/';
     };
+    const removeHref = (key: string) => (key === 'precio' ? qs({ precio_min: '', precio_max: '' }) : qs({ [key]: '' }));
     const chip = (value: string, label: string) =>
-      html`<a href="${qs({ especie: value })}" aria-current="${especie === value ? 'true' : 'false'}">${label}</a>`;
+      html`<a href="${qs({ especie: value })}" aria-current="${f.especie === value ? 'true' : 'false'}">${label}</a>`;
 
     res.send(page(req, 'Tienda', html`
       <div class="page-head"><h1>Productos CanCat para tu perro y tu gato</h1></div>
       <p class="muted" style="max-width:70ch;margin-top:0">Elegí tus productos y te los vende y entrega un pet shop o comercio asociado cerca tuyo. Antes de cerrar el pedido vas a ver quién vende, el precio final y el plazo.</p>
-      ${ctx.demoMode ? html`<p class="small notice">Productos, códigos y fotos tomados de cancat.com.ar. <strong>Los precios son de referencia para la demo</strong>: el sitio de CanCat no publica precios al público.</p>` : ''}
+      ${refPrice ? html`<p class="small notice">${ctx.demoMode ? 'Productos, códigos y fotos tomados de cancat.com.ar. ' : ''}<strong>Los precios son de referencia</strong>: CanCat todavía no publica una lista de precios al público. El precio final lo ves antes de cerrar el pedido.</p>` : ''}
 
       <nav class="chips" aria-label="Filtrar por mascota">${chip('', 'Todos')}${chip('perro', 'Perros')}${chip('gato', 'Gatos')}</nav>
-      <form class="filters" method="get" action="/" aria-label="Buscar y ordenar">
-        ${especie ? html`<input type="hidden" name="especie" value="${especie}">` : ''}
-        ${q ? html`<input type="hidden" name="q" value="${q}">` : ''}
+      <form class="filters filters-catalog" method="get" action="/" aria-label="Filtrar y ordenar">
+        ${f.especie ? html`<input type="hidden" name="especie" value="${f.especie}">` : ''}
+        ${f.q ? html`<input type="hidden" name="q" value="${f.q}">` : ''}
         <div><label for="categoria">Categoría</label><select id="categoria" name="categoria"><option value="">Todas</option>
-          ${categorias.map((c) => html`<option value="${c}" ${raw(c === categoria ? 'selected' : '')}>${c}</option>`)}</select></div>
+          ${categorias.map((c) => html`<option value="${c}" ${raw(c === f.categoria ? 'selected' : '')}>${c}</option>`)}</select></div>
+        <fieldset class="range"><legend>Precio${refPrice ? ' de referencia' : ''} (ARS)</legend>
+          <div><label for="precio_min" class="sr-only">Desde</label><input id="precio_min" name="precio_min" inputmode="numeric" pattern="[0-9.]*" placeholder="${priceBounds ? `Desde ${priceBounds.min}` : 'Desde'}" value="${f.precioMin ?? ''}"></div>
+          <span aria-hidden="true">–</span>
+          <div><label for="precio_max" class="sr-only">Hasta</label><input id="precio_max" name="precio_max" inputmode="numeric" pattern="[0-9.]*" placeholder="${priceBounds ? `Hasta ${priceBounds.max}` : 'Hasta'}" value="${f.precioMax ?? ''}"></div>
+        </fieldset>
         <div><label for="orden">Ordenar por</label><select id="orden" name="orden">
-          ${(Object.keys(SORTS) as Sort[]).map((k) => html`<option value="${k}" ${raw(k === orden ? 'selected' : '')}>${SORTS[k]}</option>`)}</select></div>
+          ${(Object.keys(SORTS) as Sort[]).map((k) => html`<option value="${k}" ${raw(k === f.orden ? 'selected' : '')}>${SORTS[k]}</option>`)}</select></div>
         <div><button class="secondary block">Aplicar</button></div>
       </form>
-      <p class="small muted" role="status">${q ? html`Resultados para “${q}” · ` : ''}${products.length} ${products.length === 1 ? 'producto' : 'productos'}${filtered ? html` · <a href="/">Quitar filtros</a>` : ''}</p>
+      ${notices.length ? html`<p class="small warn" role="status">${notices.join(' ')}</p>` : ''}
+      ${active.length ? html`<div class="active-filters" aria-label="Filtros activos"><span class="small muted">Filtros activos:</span>
+        ${active.map((a) => html`<a class="fchip" href="${removeHref(a.key)}" aria-label="Quitar filtro ${a.label}">${a.label} <span aria-hidden="true">×</span></a>`)}
+        <a class="small" href="${f.orden === 'relevancia' ? '/' : `/?orden=${f.orden}`}">Limpiar todo</a></div>` : ''}
+      <p class="small muted" role="status">${products.length} ${products.length === 1 ? 'producto' : 'productos'}${active.length ? ' con estos filtros' : ''}</p>
 
-      ${products.length === 0 ? html`<div class="card empty"><h2>No encontramos productos con esos filtros</h2><p class="muted">Probá con otra palabra o quitá algún filtro.</p><p><a class="btn secondary" href="/">Ver todo el catálogo</a></p></div>` : html`
+      ${products.length === 0 ? html`<div class="card empty"><h2>No hay productos que coincidan</h2>
+        <p class="muted">Ningún producto cumple ${active.length > 1 ? 'todos estos filtros' : 'este filtro'}${priceBounds ? ` (los precios${refPrice ? ' de referencia' : ''} del catálogo van de ${pesos(priceBounds.min)} a ${pesos(priceBounds.max)})` : ''}. Quitá algún filtro o probá con otra búsqueda.</p>
+        <p><a class="btn secondary" href="/">Ver todo el catálogo</a></p></div>` : html`
       <ul class="grid" style="list-style:none;padding:0;margin:0">${products.map((p) => {
         const has = (stock.get(p.id) ?? 0) > 0;
         return html`<li class="card product">
@@ -102,7 +89,8 @@ export function storeRoutes(ctx: Ctx): Router {
           <div class="meta"><span class="badge">${speciesLabel(p.species)}</span><span>${p.category ?? ''}</span></div>
           <h3><a href="/producto/${p.id}">${p.name}</a></h3>
           <div class="small muted">${p.presentation}</div>
-          <div class="price">${money(p.price_cents)}${ctx.demoMode ? html` <span class="small muted" style="font-weight:400">referencia</span>` : ''}</div>
+          ${refPrice ? html`<div class="small muted price-kind">Precio de referencia</div>` : ''}
+          <div class="price">${money(p.price_cents)}</div>
           ${availability(stock, p.id)}
           <form class="buy" method="post" action="/carrito/agregar">
             <input type="hidden" name="productId" value="${p.id}">
@@ -110,7 +98,7 @@ export function storeRoutes(ctx: Ctx): Router {
             <button ${raw(has ? '' : 'disabled')} aria-label="Agregar ${p.name} al carrito">${has ? 'Agregar al carrito' : 'Sin stock'}</button>
           </form>
         </li>`;
-      })}</ul>`}`, { query: q }));
+      })}</ul>`}`, { query: f.q }));
   });
 
   r.get('/producto/:id', (req, res) => {
@@ -127,7 +115,7 @@ export function storeRoutes(ctx: Ctx): Router {
           <h1 style="margin-top:0">${p.name}</h1>
           <p>${p.description}</p>
           <div class="price" style="font-size:28px">${money(p.price_cents)}</div>
-          <p class="small muted" style="margin-top:0">IVA incluido.${ctx.demoMode ? ' Precio de referencia para la demo.' : ''} El costo de envío o retiro se informa antes de cerrar el pedido.</p>
+          <p class="small muted" style="margin-top:0">${STORE_CONFIG.pricesAreReference ? 'Precio de referencia. ' : ''}IVA incluido. El costo de envío o retiro se informa antes de cerrar el pedido.</p>
           ${availability(stock, p.id)}
           <form method="post" action="/carrito/agregar" class="row" style="align-items:end">
             <input type="hidden" name="productId" value="${p.id}">

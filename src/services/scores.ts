@@ -57,12 +57,18 @@ export function collectMetrics(ctx: Ctx, merchantId: string, cfg: AssignmentConf
     merchantId, since,
   );
 
+  // Intentos de asignación. Un rechazo cuyo responsable no es el comercio (operador logístico,
+  // fuerza mayor, CanCat, comprador) o que está "a determinar" NO cuenta: ni como oferta ni
+  // como falla. Los registros anteriores sin responsable toman el del catálogo de motivos.
   const att = get<any>(
     db,
-    `SELECT SUM(CASE WHEN outcome IN ('aceptado','rechazado','sin_stock','sin_respuesta') THEN 1 ELSE 0 END) offers,
-            SUM(CASE WHEN outcome = 'aceptado' THEN 1 ELSE 0 END) accepted,
-            SUM(CASE WHEN outcome = 'sin_stock' THEN 1 ELSE 0 END) no_stock
-       FROM assignment_attempts WHERE merchant_id = ? AND offered_at >= ?`,
+    `SELECT SUM(CASE WHEN a.outcome = 'aceptado' OR eff = 'comercio' THEN 1 ELSE 0 END) offers,
+            SUM(CASE WHEN a.outcome = 'aceptado' THEN 1 ELSE 0 END) accepted,
+            SUM(CASE WHEN a.outcome = 'sin_stock' AND eff = 'comercio' THEN 1 ELSE 0 END) no_stock
+       FROM (SELECT a.*, COALESCE(a.responsible, r.responsible, 'comercio') eff
+               FROM assignment_attempts a LEFT JOIN issue_reasons r ON r.code = a.reason_code
+              WHERE a.merchant_id = ? AND a.offered_at >= ?
+                AND a.outcome IN ('aceptado','rechazado','sin_stock','sin_respuesta')) a`,
     merchantId, since,
   );
 
@@ -74,12 +80,13 @@ export function collectMetrics(ctx: Ctx, merchantId: string, cfg: AssignmentConf
     merchantId, since,
   );
 
-  // Incidentes atribuibles verificados (cancelaciones del comercio, faltantes, reclamos procedentes).
+  // Cancelaciones, faltas de entrega, faltantes y reclamos ATRIBUIBLES al comercio
+  // (order_issues con responsable "comercio"). Los de otros responsables no cuentan.
   const inc = get<any>(
     db,
-    `SELECT COUNT(*) n, SUM(CASE WHEN json_extract(e.data_json,'$.tipo') = 'faltante' THEN 1 ELSE 0 END) faltantes
-       FROM order_events e JOIN orders o ON o.id = e.order_id
-      WHERE e.type = 'incidente_atribuible' AND json_extract(e.data_json,'$.merchant_id') = ? AND e.created_at >= ?`,
+    `SELECT COUNT(*) n, SUM(CASE WHEN r.counts_as_stock = 1 THEN 1 ELSE 0 END) faltantes
+       FROM order_issues i JOIN issue_reasons r ON r.code = i.reason_code
+      WHERE i.merchant_id = ? AND i.responsible = 'comercio' AND i.created_at >= ?`,
     merchantId, since,
   );
 

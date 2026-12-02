@@ -4,6 +4,7 @@ import { all, get, run, tx } from '../db/index.js';
 import { CANCEL_REASON, INVOICE_STATUS, ORDER_STATUS, PAYMENT_STATUS } from '../domain/states.js';
 import { offerNext, releaseReservations } from './assignment.js';
 import { logEvent, money, newCode, newId, newToken, queueEmailOnce, transition } from './core.js';
+import { registerIssue, resolveReason } from './issues.js';
 import { getActiveConfig } from './scores.js';
 import { DemoPaymentGateway } from '../integrations/payments.js';
 
@@ -475,7 +476,7 @@ export function cancelBeforePayment(ctx: Ctx, orderId: string) {
     run(ctx.db, "UPDATE assignment_attempts SET outcome = 'anulado', responded_at = ?, reason = 'Cancelado por el cliente' WHERE order_id = ? AND outcome = 'pendiente'",
       ctx.clock.now().toISOString(), orderId);
     releaseReservations(ctx, orderId);
-    transition(ctx, orderId, ORDER_STATUS.CANCELADO, 'cliente', { cancel_reason: CANCEL_REASON.CLIENTE_CANCELO });
+    transition(ctx, orderId, ORDER_STATUS.CANCELADO, 'cliente', { cancel_reason: CANCEL_REASON.CLIENTE_CANCELO, cancel_reason_code: 'cancelacion_comprador' });
   });
 }
 
@@ -557,7 +558,10 @@ export function merchantUpdateFulfillment(
   orderId: string,
   action: 'enviado' | 'listo_para_retiro' | 'entregado' | 'cancelar',
   note?: string,
+  reasonCode?: string,
 ) {
+  // Una cancelación del comercio exige un motivo estructurado (se valida antes de cambiar nada).
+  if (action === 'cancelar') resolveReason(ctx, 'cancelacion', reasonCode ?? '', note, { byMerchant: true });
   tx(ctx.db, () => {
     const o = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ? AND assigned_merchant_id = ?', orderId, merchantId);
     if (!o) throw new PaymentFlowError('Pedido inexistente');
@@ -579,13 +583,15 @@ export function merchantUpdateFulfillment(
     } else if (action === 'entregado') {
       transition(ctx, orderId, ORDER_STATUS.ENTREGADO, actor, { delivered_at: ctx.clock.now().toISOString() }, { nota: note ?? null, ...sim });
     } else {
-      // Cancelación por el comercio después de confirmada: incumplimiento atribuible y
-      // devolución a gestionar. No se simula ningún reintegro.
+      // Cancelación por el comercio después de confirmada: devolución a gestionar (no se simula
+      // ningún reintegro). Cuenta en su puntaje solo si el motivo es responsabilidad del comercio;
+      // si declara otra causa (comprador, logística, fuerza mayor) no se le atribuye y CanCat lo revisa.
       transition(ctx, orderId, ORDER_STATUS.CANCELADO, actor, {
         cancel_reason: CANCEL_REASON.COMERCIO_CANCELO,
+        cancel_reason_code: reasonCode,
         payment_status: o.payment_status === PAYMENT_STATUS.CAPTURADO ? PAYMENT_STATUS.DEVOLUCION_PENDIENTE : o.payment_status,
-      }, { nota: note ?? null, ...sim });
-      logEvent(ctx, orderId, 'incidente_atribuible', actor, { merchant_id: merchantId, tipo: 'cancelacion', nota: note ?? null });
+      }, { nota: note ?? null, motivo: reasonCode, ...sim });
+      registerIssue(ctx, { orderId, kind: 'cancelacion', reasonCode: reasonCode!, detail: note, by: actor, byMerchant: true });
     }
   });
 }

@@ -255,3 +255,55 @@ del PR, enlazada en su descripción):
 - La demo publicada (https://claude.ai/artifact/GgfDV65ePUzn4eDGbEAu3D) se actualizó el
   2026-12-02 con el código del commit `ff346c4` de este PR. Todo corre en el navegador con datos
   ficticios: no cobra, no factura y no envía correos.
+
+## 7. Ampliación: filtros, análisis de faltas y calificación de comercios (2026-12-02)
+
+**Referencia de Vínculo Capital:** no tuve acceso a su código ni a una referencia visual (no hay
+repositorio disponible en esta sesión). Seguí las pautas del pedido con los componentes de CanCat.
+
+**Lo que ya existía y se conservó:** el puntaje con los pesos 30/25/20/15/10 en la configuración
+central versionada, los snapshots con factores, valores, pesos, resultado y fecha, el orden por
+banda de puntaje con rotación, y la exclusión del volumen mayorista y el precio de reventa.
+
+**Lo que se completó:**
+
+| Parte | Cambio | Archivos |
+| --- | --- | --- |
+| Catálogo | Rango de precio combinable con búsqueda, mascota, categoría y orden; filtros activos que se quitan uno a uno; limpiar todo; estado sin resultados con el rango del catálogo; rótulo "Precio de referencia"; la disponibilidad solo suma inventario actualizado de comercios activos. | `src/services/catalog.ts`, `src/web/routes/store.ts`, `src/config/defaults.ts`, `src/web/html.ts` |
+| Motivos | Catálogo configurable `issue_reasons` con responsable por defecto (comercio, comprador, CanCat, operador logístico, fuerza mayor, a determinar). Tabla `order_issues` para cancelaciones, faltas de entrega, faltantes y reclamos. Los intentos guardan responsable. El comercio debe elegir motivo al rechazar o cancelar; "otro" exige detalle; no puede usar motivos del sistema. | `src/services/issues.ts`, `src/db/schema.sql`, `src/db/index.ts`, `src/services/assignment.ts`, `src/services/orders.ts`, `src/services/customer-care.ts`, `src/web/routes/merchant.ts` |
+| Atribución | El puntaje cuenta solo casos con responsable comercio. Rechazos por causas ajenas o "a determinar" no cuentan como oferta. Sin comercio disponible queda como responsabilidad de CanCat. El rechazo automático porque el operador no cotiza queda a cargo del operador. | `src/services/scores.ts` |
+| Panel interno | Filtros por fecha, estado del pedido y de la entrega, comercio, importe y motivo en Pedidos; además tipo y responsable en Incidencias, con métricas por motivo, responsable y comercio y reclasificación con evidencia. Página Motivos para editar y agregar. | `src/services/ops-filters.ts`, `src/web/routes/admin.ts` |
+| Ficha del comercio | Puntaje, componentes con su explicación en números, cambio respecto del cálculo anterior, tendencia, cómo influye en la asignación (banda y competidores), evidencia de faltas con responsable e historial de asignaciones con el orden en cada corrida. | `src/domain/scoring.ts` (`explainScore`), `src/web/routes/admin.ts` |
+| Demo | El simulador genera algunas faltas de entrega con motivos de distintos responsables (rotuladas como simuladas). La demo del navegador usa una base nueva (`cancat-demo-v5`). | `src/services/simulation.ts`, `src/browser/main.ts` |
+
+**Cómo influyen los puntajes en las asignaciones:** solo entre los comercios elegibles para cada
+pedido, el orden es: banda de puntaje (ancho `equivalenceBandPoints`, hoy 5 puntos) de mayor a
+menor; dentro de la banda, menos pedidos aceptados en `rotationWindowDays` y asignación más
+antigua primero; luego cercanía e id. Un comercio con mejor desempeño recibe la oferta antes y,
+si la acepta, se queda con el pedido. Los equivalentes se reparten. El puntaje mínimo
+(`minScore`) excluye a los de desempeño muy bajo. El comprador nunca ve puntajes, intentos ni la
+lista de comercios.
+
+**Decisiones pendientes:**
+
+- **Causas ajenas declaradas por el comercio.** Si el comercio dice "fuerza mayor" o "problema
+  del operador", el caso no cuenta mientras CanCat no lo reclasifique. Evita penalizar
+  injustamente, pero puede usarse para esquivar el puntaje. Hay que definir quién revisa, con
+  qué evidencia y en qué plazo (el panel muestra los casos "a revisar").
+- **Responsables por defecto.** Los del catálogo inicial son una propuesta: por ejemplo,
+  "capacidad del día agotada" y "sin repartidor propio" cuentan como del comercio, y "pago
+  rechazado" queda a determinar. Conviene validarlos con los comercios y reflejarlos en el
+  contrato, junto con cómo se notifican los cambios.
+- **Probabilidad o banda.** Hoy el puntaje decide el orden por bandas (determinístico y
+  auditable). Si se prefiere una asignación probabilística ponderada por puntaje, hay que
+  decidirlo y documentarlo en el contrato.
+- **Falta de entrega reintentada.** Se registra como evento y el pedido sigue su curso; no hay
+  un estado de pedido "entrega fallida". Definir si hace falta.
+- **Precios.** Siguen siendo de referencia hasta tener la lista de precios al público de CanCat.
+
+**Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 66 tests (18 nuevos en
+`test/filters-scoring.test.ts`: combinación de filtros del catálogo y del panel, atribución de
+motivos, reclasificación, motivos configurables, efecto del puntaje en la asignación, rotación,
+insumos permitidos del puntaje y que el comprador no ve comercios ni puntajes); `npm run
+build:demo` y recorrido con Chromium a 1280 y 390 px sin desborde horizontal ni errores de
+consola. **No** se publicó la demo con estos cambios.

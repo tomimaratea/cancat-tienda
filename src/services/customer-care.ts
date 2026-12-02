@@ -3,6 +3,7 @@ import { Ctx } from '../context.js';
 import { all, get, run, tx } from '../db/index.js';
 import { canTransition, ORDER_STATUS, PAYMENT_STATUS } from '../domain/states.js';
 import { logEvent, newCode, queueEmailOnce, transition } from './core.js';
+import { registerIssue } from './issues.js';
 
 // ---------- Botón de arrepentimiento ----------
 
@@ -136,17 +137,21 @@ export function resolveTicket(ctx: Ctx, ticketId: number, note: string, attribut
       ctx.clock.now().toISOString(), note, attributable ? 1 : 0, ticketId,
     );
     if (attributable && t.kind === 'reclamo' && t.order_id && t.derived_merchant_id) {
-      logEvent(ctx, t.order_id, 'incidente_atribuible', by, { merchant_id: t.derived_merchant_id, tipo: 'reclamo', ticket: t.code, nota: note });
+      registerIssue(ctx, { orderId: t.order_id, kind: 'reclamo', reasonCode: 'reclamo_procedente', responsible: 'comercio', detail: `${t.code}: ${note}`, by });
     }
   });
 }
 
-/** Faltante verificado tras aceptar (p. ej. entregó menos unidades). */
+/**
+ * Compatibilidad: incumplimiento verificado y atribuible al comercio (faltante, cancelación o
+ * reclamo procedente). Para registrar cualquier caso con motivo y responsable, usar registerIssue.
+ */
 export function registerAttributableIncident(ctx: Ctx, orderId: string, tipo: 'faltante' | 'cancelacion' | 'reclamo', note: string, by: string) {
   const o = get<any>(ctx.db, 'SELECT assigned_merchant_id FROM orders WHERE id = ?', orderId);
   if (!o?.assigned_merchant_id) throw new Error('El pedido no tiene comercio asignado');
   if (!note.trim()) throw new Error('Describí la evidencia del incumplimiento');
-  logEvent(ctx, orderId, 'incidente_atribuible', by, { merchant_id: o.assigned_merchant_id, tipo, nota: note });
+  const reasonCode = tipo === 'faltante' ? 'faltante_en_entrega' : tipo === 'reclamo' ? 'reclamo_procedente' : 'otro';
+  registerIssue(ctx, { orderId, kind: tipo, reasonCode, responsible: 'comercio', detail: note, by });
 }
 
 export function ticketsForMerchant(ctx: Ctx, merchantId: string) {

@@ -53,6 +53,12 @@ por caja). **Los precios son de referencia para la demo**: el sitio no publica p
 como cliente mayorista. Hace falta la lista de precios sugeridos al público de CanCat para
 reemplazarlos. Si ya tenías una base local, borrá `data/cancat.sqlite` para recargar el catálogo.
 
+Filtros (`src/services/catalog.ts`): búsqueda, mascota, categoría, **rango de precio** y orden se
+combinan. Cada filtro activo se puede quitar por separado o limpiar todos, y hay un estado claro sin
+resultados. Mientras `STORE_CONFIG.pricesAreReference` sea `true`, los precios se rotulan
+"Precio de referencia". La disponibilidad que ve el comprador suma solo inventario de comercios
+activos actualizado dentro de `maxInventoryAgeHours`, y nunca se muestra por comercio.
+
 ## Zona piloto, cupones y logística
 
 - **Zona:** 15 km alrededor de El Cantón (Escobar). Los comercios adheridos de la demo son
@@ -140,15 +146,30 @@ Por cada intento, `offerNext` evalúa todos los comercios y guarda la corrida co
   configuración):
   - inventario (30 %): confiabilidad del stock declarado y frescura de las actualizaciones;
   - aceptación y plazos (25 %): aceptación dentro del plazo y entregas a tiempo;
-  - incumplimientos atribuibles (20 %): cancelaciones, faltantes y reclamos **verificados**;
+  - incumplimientos atribuibles (20 %): cancelaciones, faltas de entrega, faltantes y reclamos
+    con responsable **comercio** (`order_issues`);
   - atención y posventa (15 %): derivaciones resueltas dentro del plazo;
   - capacitación y marca (10 %): capacitaciones completadas y auditoría objetiva.
 
   Los comercios sin historial arrancan en un valor neutro (suavizado bayesiano). **El volumen
   mayorista y el precio de reventa no son insumos**: no existen en `MerchantMetrics` y hay tests
   que lo verifican.
+- **Motivos y responsables**: rechazos, faltantes de stock, ofertas sin respuesta, cancelaciones,
+  faltas de entrega, faltantes en la entrega y reclamos usan un catálogo configurable de motivos
+  (`issue_reasons`, editable en `/admin/motivos`), cada uno con un responsable por defecto:
+  comercio, comprador, CanCat, operador logístico, fuerza mayor o "a determinar". **Solo lo que es
+  responsabilidad del comercio cuenta en su puntaje**; un rechazo por causa ajena tampoco cuenta
+  como oferta. CanCat reclasifica cada caso con una nota de evidencia (`/admin/incidencias`) y
+  queda auditado en `order_events`.
 - **Orden**: banda de puntaje (`equivalenceBandPoints`), luego **rotación** (menos pedidos
-  aceptados en `rotationWindowDays` y asignación más antigua primero), luego cercanía.
+  aceptados en `rotationWindowDays` y asignación más antigua primero), luego cercanía. A mayor
+  puntaje, banda más alta y oferta antes; dentro de la misma banda se reparte. Todo esto pasa
+  solo entre comercios elegibles, y el comprador no ve ni elige comercios.
+- **Panel interno**: `/admin/pedidos` e `/admin/incidencias` filtran por fecha, estado del pedido
+  y de la entrega, comercio, importe y motivo (y en incidencias, por tipo y responsable), con
+  filtros activos, limpiar y métricas por motivo, responsable y comercio. La ficha de cada
+  comercio muestra puntaje, componentes con su explicación, tendencia, evidencia e historial de
+  asignaciones.
 - **Oferta**: se crea un intento con plazo `offerTimeoutMinutes`. El comercio solo ve productos,
   cantidades, CP y modalidad. Puede aceptar (y se verifica y reserva el stock), rechazar o
   marcar sin stock. Si no responde, `processTimeouts` (cada 30 s) lo marca `sin_respuesta` y pasa

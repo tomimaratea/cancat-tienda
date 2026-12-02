@@ -1,16 +1,15 @@
-import { NO_RESPONSE_LABEL, REJECTION_REASONS } from '../config/defaults.js';
 import { Ctx } from '../context.js';
 import { all, get } from '../db/index.js';
 import { haversineKm } from '../domain/ranking.js';
 import { PILOT_CENTER } from '../db/seed.js';
+import { reasonLabel as catalogLabel } from './issues.js';
 
 const minutesBetween = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 60_000;
 const avg = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null);
 
-export function reasonLabel(code: string | null): string {
-  if (!code) return '-';
-  if (code === 'sin_respuesta') return NO_RESPONSE_LABEL;
-  return (REJECTION_REASONS as any)[code]?.label ?? code;
+/** Etiqueta de un motivo según el catálogo configurable (issue_reasons). */
+export function reasonLabel(ctx: Ctx, code: string | null): string {
+  return catalogLabel(ctx, code);
 }
 
 /** Indicadores del tablero de control. Todo se calcula desde las tablas operativas. */
@@ -93,7 +92,7 @@ export function dashboard(ctx: Ctx) {
           n: a.attempt_number,
           merchant: get<any>(db, 'SELECT trade_name FROM merchants WHERE id = ?', a.merchant_id)!.trade_name,
           outcome: a.outcome,
-          reason: reasonLabel(a.reason_code),
+          reason: reasonLabel(ctx, a.reason_code),
           minutes: a.responded_at ? minutesBetween(a.offered_at, a.responded_at) : null,
         })),
     }));
@@ -122,7 +121,7 @@ export function dashboard(ctx: Ctx) {
       descuentoCanCatCents: confirmed.filter((o) => o.discount_funded_by === 'cancat').reduce((s, o) => s + o.discount_cents, 0),
       ventasCents: confirmed.reduce((s, o) => s + (o.total_cents ?? 0), 0),
     },
-    reasons: [...reasons.entries()].map(([code, n]) => ({ code, label: reasonLabel(code), n })).sort((a, b) => b.n - a.n),
+    reasons: [...reasons.entries()].map(([code, n]) => ({ code, label: reasonLabel(ctx, code), n })).sort((a, b) => b.n - a.n),
     merchants,
     origins,
     recent,

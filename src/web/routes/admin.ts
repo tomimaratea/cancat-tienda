@@ -1,21 +1,68 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { timingSafeEqual, createHash } from 'node:crypto';
-import { SCORE_FACTORS } from '../../config/defaults.js';
+import { ISSUE_KINDS, IssueKind, RESPONSIBLES, Responsible, SCORE_FACTORS } from '../../config/defaults.js';
 import { Ctx } from '../../context.js';
 import { all, get, run } from '../../db/index.js';
-import { STATUS_LABEL } from '../../domain/states.js';
+import { ORDER_STATUS, STATUS_LABEL } from '../../domain/states.js';
 import { describeAttemptsForAdmin, processTimeouts } from '../../services/assignment.js';
 import { money } from '../../services/core.js';
 import { alternativeNoticeAvailable, alternativeNoticeRequest, notifyAlternative } from '../../services/orders.js';
-import { registerAttributableIncident, resolveTicket } from '../../services/customer-care.js';
+import { resolveTicket } from '../../services/customer-care.js';
+import { IssueError, kindLabel, listReasons, reclassify, registerIssue, responsibleLabel, saveReason } from '../../services/issues.js';
+import { activeOpsFilters, DELIVERY_STATES, filterOrders, FILTER_KEYS, listIssueEvents, OpsFilters, parseOpsFilters, summarizeEvents, toQuery } from '../../services/ops-filters.js';
+import { explainScore } from '../../domain/scoring.js';
 import { getActiveConfig, recalculateAll, saveConfig } from '../../services/scores.js';
 import { dashboard, reasonLabel, referenceBusinesses } from '../../services/dashboard.js';
 import { simulateResponses, simulateScenario, SimulationError } from '../../services/simulation.js';
 import { DemoClock } from '../../context.js';
 import { cookies, setCookie } from '../cookies.js';
-import { errorsBox, fmtDate, html, layout, Raw } from '../html.js';
+import { errorsBox, fmtDate, html, layout, raw, Raw } from '../html.js';
 
 const digest = (s: string) => createHash('sha256').update(s).digest();
+
+
+const pesos = (n: number) => money(n * 100).replace(/,00$/, '');
+const sel = (on: boolean) => raw(on ? 'selected' : '');
+
+/** Formulario de filtros internos (mismo para pedidos y eventos), con filtros activos y limpiar. */
+function opsFilterUi(ctx: Ctx, action: string, f: OpsFilters, opts: { events: boolean; errors: string[]; count: number; noun: [string, string] }): Raw {
+  const merchants = all<any>(ctx.db, 'SELECT id, trade_name FROM merchants ORDER BY trade_name');
+  const reasons = listReasons(ctx, { includeInactive: true });
+  const q = toQuery(f);
+  const href = (over: Record<string, string>) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...q, ...over })) if (v) p.set(k, v);
+    const str = p.toString();
+    return str ? `${action}?${str}` : action;
+  };
+  const active = activeOpsFilters(ctx, f, pesos).filter((a) => opts.events || !a.keys.some((k) => k === 'tipo' || k === 'responsable'));
+  return html`<form class="card filters-admin" method="get" action="${action}" aria-label="Filtros">
+      <div><label for="f-desde">Desde</label><input id="f-desde" type="date" name="desde" value="${f.desde ?? ''}"></div>
+      <div><label for="f-hasta">Hasta</label><input id="f-hasta" type="date" name="hasta" value="${f.hasta ?? ''}"></div>
+      <div><label for="f-estado">Estado del pedido</label><select id="f-estado" name="estado"><option value="">Todos</option>
+        ${Object.entries(STATUS_LABEL).map(([k, v]) => html`<option value="${k}" ${sel(f.estado === k)}>${v}</option>`)}</select></div>
+      <div><label for="f-entrega">Estado de la entrega</label><select id="f-entrega" name="entrega"><option value="">Todos</option>
+        ${Object.entries(DELIVERY_STATES).map(([k, v]) => html`<option value="${k}" ${sel(f.entrega === k)}>${v}</option>`)}</select></div>
+      <div><label for="f-comercio">Comercio</label><select id="f-comercio" name="comercio"><option value="">Todos</option>
+        ${merchants.map((m) => html`<option value="${m.id}" ${sel(f.comercio === m.id)}>${m.trade_name}</option>`)}</select></div>
+      <div><label for="f-imin">Importe desde (ARS)</label><input id="f-imin" name="importe_min" inputmode="numeric" value="${f.importeMin ?? ''}"></div>
+      <div><label for="f-imax">Importe hasta (ARS)</label><input id="f-imax" name="importe_max" inputmode="numeric" value="${f.importeMax ?? ''}"></div>
+      <div><label for="f-motivo">Motivo</label><select id="f-motivo" name="motivo"><option value="">Todos</option>
+        ${reasons.map((r) => html`<option value="${r.code}" ${sel(f.motivo === r.code)}>${r.label}</option>`)}</select></div>
+      ${opts.events ? html`<div><label for="f-tipo">Tipo de evento</label><select id="f-tipo" name="tipo"><option value="">Todos</option>
+        ${Object.entries(ISSUE_KINDS).map(([k, v]) => html`<option value="${k}" ${sel(f.tipo === k)}>${v}</option>`)}</select></div>
+      <div><label for="f-resp">Responsable</label><select id="f-resp" name="responsable"><option value="">Todos</option>
+        ${Object.entries(RESPONSIBLES).map(([k, v]) => html`<option value="${k}" ${sel(f.responsable === k)}>${v}</option>`)}</select></div>` : ''}
+      <div><button>Filtrar</button></div>
+    </form>
+    ${errorsBox(opts.errors)}
+    ${active.length ? html`<div class="active-filters" aria-label="Filtros activos"><span class="small muted">Filtros activos:</span>
+      ${active.map((a) => html`<a class="fchip" href="${href(Object.fromEntries(a.keys.map((k) => [k, ''])))}" aria-label="Quitar filtro ${a.label}">${a.label} <span aria-hidden="true">×</span></a>`)}
+      <a class="small" href="${action}">Limpiar filtros</a></div>` : ''}
+    <p class="small muted" role="status">${opts.count} ${opts.count === 1 ? opts.noun[0] : opts.noun[1]}${active.length ? ' con estos filtros' : ''}</p>`;
+}
+
+const respBadge = (r: string) => html`<span class="badge ${r === 'comercio' ? 'badb' : r === 'a_determinar' ? 'warnb' : 'okb'}">${responsibleLabel(r)}</span>`;
 
 /**
  * `openAccess` solo se usa en la demo que corre en el navegador del propio usuario
@@ -102,7 +149,7 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
       ${d.merchants.map((m) => html`<tr><td><a href="/admin/comercios/${m.id}">${m.trade_name}</a>${m.is_demo ? html` <span class="badge sim">ficticio</span>` : ''}<br><span class="small muted">${m.locality ?? ''} · ${m.distanceToCenterKm.toFixed(1)} km de El Cantón</span></td>
         <td><span class="badge">${m.status}</span></td><td class="small">${m.delivery_mode === 'propia' ? 'Reparto propio' : 'Tercerizado'}</td>
         <td>${m.score ?? '-'}</td><td>${m.offers}</td><td>${m.offers ? `${m.accepted} (${Math.round((m.accepted / m.offers) * 100)} %)` : '0'}</td>
-        <td class="small">${m.rejections.length ? m.rejections.map(([c, n]: [string, number]) => html`${reasonLabel(c)}: ${n}<br>`) : '-'}</td>
+        <td class="small">${m.rejections.length ? m.rejections.map(([c, n]: [string, number]) => html`${reasonLabel(ctx, c)}: ${n}<br>`) : '-'}</td>
         <td>${m.noResponse}</td><td>${m.avgResponseMin === null ? '-' : `${m.avgResponseMin.toFixed(1)} min`}</td>
         <td>${m.sold}</td><td>${m.demos}</td><td>${m.delivered ? `${m.onTime}/${m.delivered}` : '-'}</td><td>${m.claims} (${m.claimsAttributable})</td></tr>`)}
       </tbody></table></div>
@@ -177,16 +224,115 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
     res.redirect(303, '/admin/prospectos');
   });
 
-  r.get('/pedidos', (_req, res) => {
-    const orders = all<any>(ctx.db, `SELECT o.*, m.trade_name FROM orders o LEFT JOIN merchants m ON m.id = o.assigned_merchant_id ORDER BY o.created_at DESC LIMIT 200`);
+  r.get('/pedidos', (req, res) => {
+    const { filters: f, errors } = parseOpsFilters(ctx, req.query as Record<string, unknown>);
+    const orders = filterOrders(ctx, f);
+    const shown = orders.slice(0, 300);
     res.send(page('Pedidos', html`<h1>Pedidos</h1>
       ${ctx.demoMode ? html`<p class="small muted">Los pedidos marcados <span class="badge sim">simulado</span> son recorridos de demostración: no hubo pago, consumo de stock ni factura.</p>` : ''}
-      <form method="post" action="/admin/tick"><button class="secondary">Procesar vencimientos ahora</button></form>
-      <div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Creado</th><th>Estado</th><th>Comercio asignado</th><th>Pago</th><th>Factura</th><th>Total</th></tr></thead><tbody>
-      ${orders.map((o) => html`<tr><td><a href="/admin/pedidos/${o.id}">${o.public_code}</a></td><td>${fmtDate(o.created_at)}</td>
-        <td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}${o.is_simulation ? html` <span class="badge sim">simulado</span>` : ''}${o.cancel_reason ? html`<br><span class="small muted">${o.cancel_reason}</span>` : ''}</td>
-        <td>${o.trade_name ?? '-'}</td><td>${o.payment_status}${o.payment_provider ? ` (${o.payment_provider})` : ''}</td><td>${o.invoice_status}</td><td>${money(o.total_cents ?? o.subtotal_cents)}</td></tr>`)}
-      </tbody></table></div>`));
+      ${opsFilterUi(ctx, '/admin/pedidos', f, { events: false, errors, count: orders.length, noun: ['pedido', 'pedidos'] })}
+      ${orders.length === 0 ? html`<div class="card empty"><h2>No hay pedidos con estos filtros</h2><p class="muted">Quitá algún filtro o ampliá el rango de fechas.</p><p><a class="btn secondary" href="/admin/pedidos">Ver todos los pedidos</a></p></div>` : html`
+      <div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Creado</th><th>Estado</th><th>Entrega</th><th>Comercio asignado</th><th>Motivos registrados</th><th>Pago</th><th>Total</th></tr></thead><tbody>
+      ${shown.map((o) => html`<tr><td><a href="/admin/pedidos/${o.id}">${o.public_code}</a></td><td class="small">${fmtDate(o.created_at)}</td>
+        <td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}${o.is_simulation ? html` <span class="badge sim">simulado</span>` : ''}</td>
+        <td class="small">${(DELIVERY_STATES as Record<string, string>)[o.delivery_state]}</td>
+        <td>${o.trade_name ?? '-'}</td>
+        <td class="small">${o.reasons.length ? o.reasons.map((c: string) => html`${reasonLabel(ctx, c)}<br>`) : '-'}</td>
+        <td class="small">${o.payment_status}${o.payment_provider ? ` (${o.payment_provider})` : ''}</td><td>${money(o.amount_cents)}</td></tr>`)}
+      </tbody></table></div>${orders.length > shown.length ? html`<p class="small muted">Se muestran los ${shown.length} más recientes. Acotá los filtros para ver el resto.</p>` : ''}`}
+      <form method="post" action="/admin/tick" style="margin-top:12px"><button class="secondary">Procesar vencimientos ahora</button></form>`));
+  });
+
+  r.get('/incidencias', (req, res) => {
+    const { filters: f, errors } = parseOpsFilters(ctx, req.query as Record<string, unknown>);
+    const events = listIssueEvents(ctx, f);
+    const sum = summarizeEvents(ctx, events);
+    const maxR = Math.max(1, ...sum.byReason.map((x) => x.n));
+    const shown = events.slice(0, 300);
+    const back = req.originalUrl;
+    const msg = req.query.msg ? [String(req.query.msg)] : [];
+    res.send(page('Incidencias', html`<h1>Faltas de entrega, rechazos y cancelaciones</h1>
+      <p class="small muted" style="max-width:80ch">Cada caso tiene un motivo de la lista configurable (<a href="/admin/motivos">Motivos</a>) y un responsable. Solo los casos con responsable <strong>Comercio</strong> cuentan en el puntaje. Lo causado por el comprador, CanCat, el operador logístico o fuerza mayor no se le atribuye, y "a determinar" queda neutro hasta que CanCat lo revise.</p>
+      ${opsFilterUi(ctx, '/admin/incidencias', f, { events: true, errors: [...errors, ...msg], count: events.length, noun: ['evento', 'eventos'] })}
+      ${events.length === 0 ? html`<div class="card empty"><h2>No hay eventos con estos filtros</h2><p class="muted">Quitá algún filtro o ampliá el rango de fechas.</p><p><a class="btn secondary" href="/admin/incidencias">Ver todos</a></p></div>` : html`
+      <div class="tiles">
+        ${sum.byResponsible.map((x) => html`<div class="card tile"><div class="small muted">${x.label}</div><div class="kpi">${x.n}</div><div class="small muted">${Math.round((x.n / sum.total) * 100)} % de los eventos</div></div>`)}
+        <div class="card tile"><div class="small muted">Declarados por el comercio, a revisar</div><div class="kpi">${sum.pendingReview}</div><div class="small muted">causa ajena declarada, sin revisión</div></div>
+      </div>
+      <div class="grid-wide">
+        <div class="card"><h2>Por motivo</h2>
+          ${sum.byReason.map((x) => html`<div class="bar-row"><span class="bar-label"><a href="/admin/incidencias?${new URLSearchParams({ ...Object.fromEntries(Object.entries(toQuery(f)).filter(([, v]) => v)), motivo: x.code }).toString()}">${x.label}</a></span><span class="bar-track"><span class="bar" style="width:${Math.round((x.n / maxR) * 100)}%"></span></span><span class="bar-value">${x.n}</span></div>`)}</div>
+        <div class="card"><h2>Por comercio</h2>
+          <div class="tablewrap"><table><thead><tr><th>Comercio</th><th>Atribuibles</th><th>Otras causas</th><th>A revisar</th></tr></thead><tbody>
+          ${sum.byMerchant.map((m) => html`<tr><td><a href="/admin/comercios/${m.id}">${m.name}</a></td><td>${m.attributable}</td><td>${m.other}</td><td>${m.pending}</td></tr>`)}
+          </tbody></table></div><p class="small muted">Por tipo: ${sum.byKind.map((k) => `${k.label} ${k.n}`).join(' · ')}</p></div>
+      </div>
+      <div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Pedido</th><th>Comercio</th><th>Motivo</th><th>Responsable</th><th>Importe</th><th>Revisión de CanCat</th></tr></thead><tbody>
+      ${shown.map((e) => html`<tr><td class="small">${fmtDate(e.at)}</td><td class="small">${kindLabel(e.kind)}</td>
+        <td><a href="/admin/pedidos/${e.orderId}">${e.publicCode}</a>${e.isSimulation ? html` <span class="badge sim">simulado</span>` : ''}<br><span class="small muted">${DELIVERY_STATES[e.deliveryState]}</span></td>
+        <td>${e.merchantName ?? '-'}</td>
+        <td class="small">${reasonLabel(ctx, e.reasonCode)}${e.detail ? html`<br><span class="muted">${e.detail}</span>` : ''}</td>
+        <td>${respBadge(e.responsible)}${e.pendingReview ? html`<br><span class="small warn">Declarado por el comercio</span>` : ''}</td>
+        <td class="small">${money(e.amountCents)}</td>
+        <td class="small">${e.reviewed ? html`${e.reviewed.by} · ${fmtDate(e.reviewed.at)}<br><span class="muted">${e.reviewed.note}</span>` : ''}
+          ${e.source !== 'pedido' && e.kind !== 'sin_respuesta' ? html`<details><summary>Reclasificar</summary><form method="post" action="/admin/incidencias/reclasificar">
+            <input type="hidden" name="source" value="${e.source}"><input type="hidden" name="id" value="${String(e.id)}"><input type="hidden" name="back" value="${back}">
+            <label for="rr-${e.source}-${String(e.id)}">Responsable</label><select id="rr-${e.source}-${String(e.id)}" name="responsible">${Object.entries(RESPONSIBLES).map(([k, v]) => html`<option value="${k}" ${sel(e.responsible === k)}>${v}</option>`)}</select>
+            <label for="rn-${e.source}-${String(e.id)}">Evidencia</label><input id="rn-${e.source}-${String(e.id)}" name="note" required>
+            <p><button class="secondary">Guardar</button></p></form></details>` : ''}</td></tr>`)}
+      </tbody></table></div>${events.length > shown.length ? html`<p class="small muted">Se muestran los ${shown.length} más recientes.</p>` : ''}`}`));
+  });
+
+  r.post('/incidencias/reclasificar', (req, res) => {
+    const back = String(req.body.back ?? '');
+    const dest = back.startsWith('/admin/') ? back : '/admin/incidencias';
+    try {
+      const source = req.body.source === 'intento' ? 'intento' : 'incidencia';
+      reclassify(ctx, source, Number(req.body.id), String(req.body.responsible) as Responsible, String(req.body.note ?? ''), 'admin');
+      res.redirect(303, dest);
+    } catch (e) {
+      if (!(e instanceof IssueError)) throw e;
+      res.redirect(303, `${dest}${dest.includes('?') ? '&' : '?'}msg=${encodeURIComponent(e.message)}`);
+    }
+  });
+
+  r.get('/motivos', (req, res) => {
+    const reasons = listReasons(ctx, { includeInactive: true });
+    const msg = req.query.msg ? [String(req.query.msg)] : undefined;
+    const kindsBoxes = (sel2: IssueKind[], id: string) => html`<div class="row small">${Object.entries(ISSUE_KINDS).map(([k, v]) => html`<label class="inline"><input type="checkbox" name="kinds" value="${k}" ${raw(sel2.includes(k as IssueKind) ? 'checked' : '')} aria-describedby="${id}"> ${v}</label>`)}</div>`;
+    const respSel = (cur: string, id: string) => html`<select id="${id}" name="responsible">${Object.entries(RESPONSIBLES).map(([k, v]) => html`<option value="${k}" ${sel(cur === k)}>${v}</option>`)}</select>`;
+    res.send(page('Motivos', html`<h1>Motivos de rechazo, faltante, cancelación y falta de entrega</h1>${errorsBox(msg)}
+      <p class="small muted" style="max-width:80ch">El responsable por defecto se aplica a los casos nuevos con ese motivo; CanCat puede reclasificar cada caso con evidencia en <a href="/admin/incidencias">Incidencias</a>. Cambiar un motivo no modifica los casos ya registrados. Los motivos del sistema no los puede elegir el comercio.</p>
+      <div class="tablewrap"><table><thead><tr><th>Motivo</th><th>Responsable por defecto</th><th>Tipos de evento</th><th>Opciones</th><th></th></tr></thead><tbody>
+      ${reasons.map((r) => html`<tr><td colspan="5"><form method="post" action="/admin/motivos" class="row" style="align-items:flex-start">
+        <input type="hidden" name="code" value="${r.code}">
+        <div style="flex:2;min-width:200px"><label for="l-${r.code}">Etiqueta <span class="small muted">(${r.code}${r.systemOnly ? ' · del sistema' : ''})</span></label><input id="l-${r.code}" name="label" value="${r.label}" required></div>
+        <div style="flex:1;min-width:160px"><label for="r-${r.code}">Responsable</label>${respSel(r.responsible, `r-${r.code}`)}</div>
+        <div style="flex:3;min-width:260px"><span class="small" id="k-${r.code}">Tipos</span>${kindsBoxes(r.kinds, `k-${r.code}`)}</div>
+        <div style="flex:1;min-width:160px" class="small"><label class="inline"><input type="checkbox" name="countsAsStock" value="1" ${raw(r.countsAsStock ? 'checked' : '')}> Afecta stock</label><br>
+          <label class="inline"><input type="checkbox" name="requiresDetail" value="1" ${raw(r.requiresDetail ? 'checked' : '')}> Exige detalle</label><br>
+          <label class="inline"><input type="checkbox" name="active" value="1" ${raw(r.active ? 'checked' : '')}> Activo</label></div>
+        <div><button class="secondary">Guardar</button></div></form></td></tr>`)}
+      </tbody></table></div>
+      <h2>Nuevo motivo</h2>
+      <form method="post" action="/admin/motivos" class="card">
+        <label for="n-code">Código</label><input id="n-code" name="code" required pattern="[a-z][a-z0-9_]{2,40}" placeholder="ej. rotura_en_transito">
+        <label for="n-label">Etiqueta</label><input id="n-label" name="label" required>
+        <label for="n-resp">Responsable por defecto</label>${respSel('a_determinar', 'n-resp')}
+        <span class="small" id="n-kinds">Tipos de evento</span>${kindsBoxes([], 'n-kinds')}
+        <label class="inline"><input type="checkbox" name="countsAsStock" value="1"> Afecta stock</label>
+        <label class="inline"><input type="checkbox" name="requiresDetail" value="1"> Exige detalle</label>
+        <input type="hidden" name="active" value="1">
+        <p><button>Agregar motivo</button></p></form>`));
+  });
+
+  r.post('/motivos', (req, res) => {
+    const kinds = ([] as string[]).concat(req.body.kinds ?? []) as IssueKind[];
+    const errs = saveReason(ctx, {
+      code: String(req.body.code ?? '').trim(), label: String(req.body.label ?? ''), responsible: String(req.body.responsible) as Responsible,
+      kinds, countsAsStock: req.body.countsAsStock === '1', requiresDetail: req.body.requiresDetail === '1', active: req.body.active === '1',
+    }, 'admin');
+    res.redirect(303, `/admin/motivos${errs.length ? `?msg=${encodeURIComponent(errs.join(' '))}` : ''}`);
   });
 
   r.post('/tick', async (_req, res) => {
@@ -205,6 +351,7 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
     const disclosures = all<any>(ctx.db, 'SELECT * FROM buyer_data_disclosures WHERE order_id = ?', o.id);
     const shipment = get<any>(ctx.db, 'SELECT * FROM shipments WHERE order_id = ?', o.id);
     const alt = alternativeNoticeRequest(ctx, o.id);
+    const issues = all<any>(ctx.db, 'SELECT * FROM order_issues WHERE order_id = ? ORDER BY id', o.id);
     const msg = req.query.msg ? [String(req.query.msg)] : undefined;
     res.send(page(`Pedido ${o.public_code}`, html`<p><a href="/admin/pedidos">← Pedidos</a></p><h1>Pedido ${o.public_code}</h1>${errorsBox(msg)}
       ${o.is_simulation ? html`<p class="notice small"><strong>Pedido de demostración (simulado).</strong> Sin pago, sin consumo de stock y sin factura.</p>` : ''}
@@ -212,8 +359,9 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
       <p>Origen: <strong>${o.origin ?? 'directo'}</strong>${o.coupon_code ? html` · cupón ${o.coupon_code}: -${money(o.discount_cents)} (absorbe ${o.discount_funded_by})` : ''} · Subtotal ${money(o.subtotal_cents)} · Envío ${money(o.shipping_cents)} · Total ${money(o.total_cents)}</p>
       ${shipment ? html`<p>Envío tercerizado: ${shipment.provider}${shipment.is_simulated ? ' (simulado)' : ''} · seguimiento ${shipment.tracking_code ?? '-'} · <strong>${shipment.status}</strong> · costo ${money(shipment.cost_cents)}</p>` : ''}
       <h2>Intentos de asignación</h2>
-      <div class="tablewrap"><table><thead><tr><th>#</th><th>Comercio</th><th>Puntaje</th><th>Ofrecido</th><th>Plazo</th><th>Respuesta</th><th>Resultado</th><th>Motivo</th><th>Tiempo de respuesta</th></tr></thead><tbody>
-      ${attempts.map((a) => html`<tr><td>${a.attempt_number}</td><td>${a.trade_name}</td><td>${a.score ?? '-'}</td><td>${fmtDate(a.offered_at)}</td><td>${fmtDate(a.deadline_at)}</td><td>${fmtDate(a.responded_at)}</td><td>${a.outcome}</td><td>${reasonLabel(a.reason_code)}${a.reason ? html`<br><span class="small muted">${a.reason}</span>` : ''}</td>
+      <div class="tablewrap"><table><thead><tr><th>#</th><th>Comercio</th><th>Puntaje</th><th>Ofrecido</th><th>Plazo</th><th>Respuesta</th><th>Resultado</th><th>Motivo</th><th>Responsable</th><th>Tiempo de respuesta</th></tr></thead><tbody>
+      ${attempts.map((a) => html`<tr><td>${a.attempt_number}</td><td>${a.trade_name}</td><td>${a.score ?? '-'}</td><td>${fmtDate(a.offered_at)}</td><td>${fmtDate(a.deadline_at)}</td><td>${fmtDate(a.responded_at)}</td><td>${a.outcome}</td><td>${reasonLabel(ctx, a.reason_code)}${a.reason ? html`<br><span class="small muted">${a.reason}</span>` : ''}</td>
+        <td>${a.outcome === 'aceptado' || a.outcome === 'pendiente' ? '-' : respBadge(a.responsible ?? 'comercio')}</td>
         <td>${a.responded_at ? `${Math.round((Date.parse(a.responded_at) - Date.parse(a.offered_at)) / 60000)} min` : '-'}</td></tr>`)}
       </tbody></table></div>
       <h2>Corridas de elegibilidad</h2>
@@ -236,10 +384,15 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
             : html`<form method="post" action="/admin/pedidos/${o.id}/avisar-alternativa" class="card"><p>El comprador pidió un único aviso si aparece una alternativa. Envialo solo si verificaste que hay un comercio con disponibilidad.</p><button>Enviar aviso único</button></form>`
             : html`<p class="muted">El comprador no pidió aviso.</p>`
           : html`<p class="muted">No disponible: no hay un servicio de correo verificado, así que la tienda no ofrece el aviso ni guarda correos.</p>`}` : ''}
-      ${o.assigned_merchant_id ? html`<h2>Registrar incumplimiento atribuible verificado</h2>
+      <h2>Registrar falta de entrega, faltante, cancelación o reclamo</h2>
       <form method="post" action="/admin/pedidos/${o.id}/incidente" class="card">
-        <label for="tipo">Tipo</label><select id="tipo" name="tipo"><option value="faltante">Faltante</option><option value="cancelacion">Cancelación</option><option value="reclamo">Reclamo procedente</option></select>
-        <label for="nota">Evidencia</label><textarea id="nota" name="nota" required></textarea><p><button>Registrar</button></p></form>` : ''}`));
+        <label for="tipo">Tipo</label><select id="tipo" name="tipo">${(['falta_entrega', 'faltante', 'cancelacion', 'reclamo'] as IssueKind[]).map((k) => html`<option value="${k}">${ISSUE_KINDS[k]}</option>`)}</select>
+        <label for="motivo">Motivo</label><select id="motivo" name="motivo">${listReasons(ctx).filter((r) => r.kinds.some((k) => ['falta_entrega', 'faltante', 'cancelacion', 'reclamo'].includes(k))).map((r) => html`<option value="${r.code}">${r.label} (${responsibleLabel(r.responsible)})</option>`)}</select>
+        <label for="resp">Responsable</label><select id="resp" name="responsable"><option value="">El del motivo</option>${Object.entries(RESPONSIBLES).map(([k, v]) => html`<option value="${k}">${v}</option>`)}</select>
+        <label for="nota">Evidencia o detalle</label><textarea id="nota" name="nota" required></textarea>
+        <p class="small muted">Solo cuenta en el puntaje del comercio si el responsable es el comercio. ${o.assigned_merchant_id ? '' : 'Este pedido no tiene comercio asignado: no se puede atribuir a un comercio.'}</p>
+        <p><button>Registrar</button></p></form>
+      ${issues.length ? html`<h2>Incidencias registradas</h2><div class="tablewrap"><table><tbody>${issues.map((i) => html`<tr><td class="small">${fmtDate(i.created_at)}</td><td>${kindLabel(i.kind)}</td><td>${reasonLabel(ctx, i.reason_code)}</td><td>${respBadge(i.responsible)}</td><td class="small">${i.detail ?? ''}<br><span class="muted">${i.declared_by}</span></td></tr>`)}</tbody></table></div>` : ''}`));
   });
 
   r.post('/pedidos/:id/avisar-alternativa', async (req, res) => {
@@ -249,9 +402,14 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
 
   r.post('/pedidos/:id/incidente', (req, res) => {
     try {
-      registerAttributableIncident(ctx, req.params.id, req.body.tipo, String(req.body.nota ?? ''), 'admin');
+      const resp = String(req.body.responsable ?? '');
+      registerIssue(ctx, {
+        orderId: req.params.id, kind: String(req.body.tipo) as any, reasonCode: String(req.body.motivo ?? ''),
+        responsible: resp ? (resp as Responsible) : undefined, detail: String(req.body.nota ?? ''), by: 'admin',
+      });
       res.redirect(303, `/admin/pedidos/${req.params.id}`);
     } catch (e: any) {
+      if (!(e instanceof IssueError)) throw e;
       res.redirect(303, `/admin/pedidos/${req.params.id}?msg=${encodeURIComponent(e.message)}`);
     }
   });
@@ -293,19 +451,67 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
   r.get('/comercios/:id', (req, res) => {
     const m = get<any>(ctx.db, 'SELECT * FROM merchants WHERE id = ?', req.params.id);
     if (!m) return res.status(404).send(page('Comercio', html`<p>No encontrado</p>`));
-    const snaps = all<any>(ctx.db, 'SELECT * FROM merchant_score_snapshots WHERE merchant_id = ? ORDER BY id DESC LIMIT 10', m.id);
+    const active = getActiveConfig(ctx);
+    const snaps = all<any>(ctx.db, 'SELECT * FROM merchant_score_snapshots WHERE merchant_id = ? ORDER BY id DESC LIMIT 30', m.id);
     const inv = all<any>(ctx.db, 'SELECT p.name, i.quantity, i.offered, i.updated_at FROM merchant_inventory i JOIN products p ON p.id = i.product_id WHERE i.merchant_id = ? ORDER BY p.name', m.id);
     const comp = get<any>(ctx.db, 'SELECT * FROM merchant_compliance WHERE merchant_id = ?', m.id);
     const last = snaps[0] && JSON.parse(snaps[0].factors_json);
-    res.send(page(`Comercio ${m.trade_name}`, html`<p><a href="/admin/comercios">← Comercios</a></p><h1>${m.trade_name}</h1>
-      <div class="two"><div class="card"><h2>Datos legales</h2><p>${m.legal_name}<br>CUIT ${m.cuit} · ${m.iva_condition}<br>${m.legal_address}<br>${m.contact_email} · ${m.contact_phone}</p>
-        <h2>Operación</h2><p>Envío: ${m.offers_delivery ? `sí, ${money(m.shipping_cost_cents)}, ${m.delivery_days_min}-${m.delivery_days_max} días hábiles` : 'no'}<br>Retiro: ${m.offers_pickup ? `sí, ${m.pickup_ready_hours} h` : 'no'}<br>Capacidad diaria: ${m.daily_capacity}</p>
-        <h2>Estándares</h2><p>Capacitaciones ${comp?.trainings_completed ?? 0}/${comp?.trainings_required ?? 0} · Auditoría de marca ${comp?.brand_audit_items_passed ?? 0}/${comp?.brand_audit_items_total ?? 0} (${fmtDate(comp?.audited_at)})</p></div>
-      <div class="card"><h2>Último puntaje: ${last?.score ?? '-'}</h2>${last ? html`<table><thead><tr><th>Factor</th><th>Valor</th><th>Peso</th><th>Aporte</th></tr></thead><tbody>
-        ${SCORE_FACTORS.map((f) => html`<tr><td>${f}<br><span class="small muted">${JSON.stringify(last.factors[f].detail)}</span></td><td>${last.factors[f].value}</td><td>${last.factors[f].weight}</td><td>${last.factors[f].contribution}</td></tr>`)}
-        </tbody></table><details><summary>Insumos</summary><pre>${JSON.stringify(last.inputs, null, 2)}</pre></details>` : ''}</div></div>
-      <h2>Historial de puntajes</h2><ul>${snaps.map((s) => html`<li>${fmtDate(s.computed_at)} · ${s.score} · config v${s.config_version_id}</li>`)}</ul>
-      <h2>Inventario</h2><div class="tablewrap"><table><tbody>${inv.map((i) => html`<tr><td>${i.name}</td><td>${i.quantity}</td><td>${i.offered ? 'ofrecido' : 'no ofrecido'}</td><td>${fmtDate(i.updated_at)}</td></tr>`)}</tbody></table></div>`));
+    const prev = snaps[1] && JSON.parse(snaps[1].factors_json);
+    const why = last ? explainScore(last, active.cfg) : null;
+    const series = [...snaps].reverse();
+    const minS = Math.min(...series.map((x) => x.score), 100);
+    const maxS = Math.max(...series.map((x) => x.score), 0);
+    const delta = (a: number, b: number | undefined) => (b === undefined ? '' : a - b === 0 ? '=' : `${a - b > 0 ? '+' : ''}${(a - b).toFixed(2)}`);
+    // Lugar del comercio entre los demás (último puntaje de cada uno) y su banda de equivalencia.
+    const latest = all<any>(ctx.db, `SELECT s.merchant_id, s.score, mm.trade_name FROM merchant_score_snapshots s JOIN merchants mm ON mm.id = s.merchant_id
+      WHERE s.id IN (SELECT MAX(id) FROM merchant_score_snapshots GROUP BY merchant_id) AND mm.status = 'activo' ORDER BY s.score DESC`);
+    const band = last ? Math.floor(last.score / active.cfg.equivalenceBandPoints) : null;
+    const sameBand = latest.filter((x) => Math.floor(x.score / active.cfg.equivalenceBandPoints) === band && x.merchant_id !== m.id);
+    const higherBands = latest.filter((x) => Math.floor(x.score / active.cfg.equivalenceBandPoints) > (band ?? 0)).length;
+    const since = new Date(ctx.clock.now().getTime() - active.cfg.metricsWindowDays * 86400_000).toISOString().slice(0, 10);
+    const evidence = listIssueEvents(ctx, { ...parseOpsFilters(ctx, {}).filters, comercio: m.id, desde: since });
+    const attempts = all<any>(ctx.db, `SELECT a.*, o.public_code, s.score snap_score, r.evaluation_json FROM assignment_attempts a
+        JOIN orders o ON o.id = a.order_id LEFT JOIN merchant_score_snapshots s ON s.id = a.score_snapshot_id
+        LEFT JOIN assignment_runs r ON r.id = a.run_id WHERE a.merchant_id = ? ORDER BY a.offered_at DESC LIMIT 30`, m.id);
+    const rankOf = (a: any) => {
+      try { const ev = JSON.parse(a.evaluation_json); const c = ev.candidatos.find((x: any) => x.merchantId === m.id); return c?.rank ? `${c.rank} de ${ev.candidatos.filter((x: any) => x.eligible).length}` : '-'; } catch { return '-'; }
+    };
+    const FACTOR_LABEL: Record<string, string> = {
+      inventario: 'Disponibilidad y precisión del inventario', aceptacion_y_plazos: 'Aceptación y cumplimiento de plazos',
+      incumplimientos: 'Cancelaciones, faltantes y reclamos atribuibles', atencion_posventa: 'Atención y posventa', capacitacion_marca: 'Capacitación y estándares de marca',
+    };
+    res.send(page(`Comercio ${m.trade_name}`, html`<p><a href="/admin/comercios">← Comercios</a></p><h1>${m.trade_name}${m.is_demo ? html` <span class="badge sim">ficticio</span>` : ''}</h1>
+      <div class="two"><div class="card"><h2>Puntaje: ${last?.score ?? '-'}</h2>
+        ${last ? html`<p class="small muted">Calculado ${fmtDate(snaps[0].computed_at)} con la configuración v${snaps[0].config_version_id}. Ventana de ${active.cfg.metricsWindowDays} días.${prev ? ` Cambio respecto del cálculo anterior: ${delta(last.score, prev.score)}.` : ''}</p>
+        ${series.length > 1 ? html`<p class="small" style="margin-bottom:4px">Tendencia (últimos ${series.length} cálculos, ${minS.toFixed(0)} a ${maxS.toFixed(0)} puntos):</p>
+          <div class="spark" role="img" aria-label="Puntaje de ${series[0].score} a ${series[series.length - 1].score}">${series.map((x) => html`<i title="${fmtDate(x.computed_at)}: ${x.score}" style="height:${4 + Math.round(((x.score - minS) / Math.max(1, maxS - minS)) * 24)}px"></i>`)}</div>` : html`<p class="small muted">Todavía hay un solo cálculo: no hay tendencia.</p>`}
+        <h3>Cómo influye en la asignación</h3>
+        ${m.status !== 'activo' ? html`<p class="small warn">Estado ${m.status}: hoy no recibe ofertas, aunque tenga puntaje.</p>` : ''}
+        <p class="small">Solo entre comercios elegibles para cada pedido (cobertura, stock completo y actualizado, capacidad, modalidad). Banda de ${active.cfg.equivalenceBandPoints} puntos: este comercio está en la banda ${band} (${band! * active.cfg.equivalenceBandPoints} a ${(band! + 1) * active.cfg.equivalenceBandPoints} puntos). Los comercios de bandas más altas reciben la oferta antes (${higherBands} hoy); dentro de la misma banda (${sameBand.length ? sameBand.map((x) => x.trade_name).join(', ') : 'ningún otro'}) se rota por pedidos aceptados recientes y antigüedad de la última asignación. Puntaje mínimo para ser elegible: ${active.cfg.minScore}.</p>
+        <p class="small muted">No usa precio de reventa ni volumen de compra mayorista.</p>` : html`<p class="muted">Sin cálculos todavía.</p>`}</div>
+      <div class="card"><h2>Datos y operación</h2><p class="small">${m.legal_name} · CUIT ${m.cuit} · ${m.iva_condition}<br>${m.legal_address}</p>
+        <p class="small">Envío: ${m.offers_delivery ? `sí, ${money(m.shipping_cost_cents)}, ${m.delivery_days_min}-${m.delivery_days_max} días hábiles` : 'no'} · Retiro: ${m.offers_pickup ? `sí, ${m.pickup_ready_hours} h` : 'no'} · Capacidad diaria: ${m.daily_capacity}</p>
+        <p class="small">Capacitaciones ${comp?.trainings_completed ?? 0}/${comp?.trainings_required ?? 0} · Auditoría de marca ${comp?.brand_audit_items_passed ?? 0}/${comp?.brand_audit_items_total ?? 0} (${fmtDate(comp?.audited_at)})${comp?.evidence_note ? ` · ${comp.evidence_note}` : ''}</p>
+        <p class="small muted">Programa mayorista (no afecta la asignación): ${m.wholesale_tier ?? '-'} · ${money(m.wholesale_volume_12m_cents)}</p></div></div>
+      ${last && why ? html`<h2>Componentes y motivos</h2>
+      <div class="tablewrap"><table><thead><tr><th>Factor</th><th>Peso</th><th>Valor</th><th>Aporte</th><th>Cambio</th><th>Por qué</th></tr></thead><tbody>
+        ${SCORE_FACTORS.map((f) => html`<tr><td>${FACTOR_LABEL[f]}</td><td style="white-space:nowrap">${Math.round(last.factors[f].weight * 100)} %</td><td style="white-space:nowrap">${Math.round(last.factors[f].value * 100)} %</td><td>${last.factors[f].contribution.toFixed(2)}</td>
+          <td class="small">${prev ? delta(last.factors[f].contribution, prev.factors?.[f]?.contribution) : '-'}</td><td class="small">${why[f].map((t) => html`${t}<br>`)}</td></tr>`)}
+      </tbody></table></div>
+      <details><summary>Insumos del último cálculo</summary><pre>${JSON.stringify(last.inputs, null, 2)}</pre></details>` : ''}
+      <h2>Evidencia: faltas en los últimos ${active.cfg.metricsWindowDays} días</h2>
+      ${evidence.length ? html`<div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Pedido</th><th>Motivo</th><th>Responsable</th><th>¿Cuenta en el puntaje?</th></tr></thead><tbody>
+        ${evidence.slice(0, 40).map((e) => html`<tr><td class="small">${fmtDate(e.at)}</td><td class="small">${kindLabel(e.kind)}</td><td><a href="/admin/pedidos/${e.orderId}">${e.publicCode}</a></td>
+          <td class="small">${reasonLabel(ctx, e.reasonCode)}${e.detail ? html`<br><span class="muted">${e.detail}</span>` : ''}</td><td>${respBadge(e.responsible)}</td>
+          <td class="small">${e.responsible === 'comercio' ? 'Sí' : e.pendingReview ? 'No (a revisar por CanCat)' : 'No'}</td></tr>`)}
+      </tbody></table></div><p class="small"><a href="/admin/incidencias?comercio=${m.id}">Ver y filtrar todas en Incidencias</a></p>` : html`<p class="muted">Sin faltas registradas en la ventana.</p>`}
+      <h2>Historial de asignaciones</h2>
+      ${attempts.length ? html`<div class="tablewrap"><table><thead><tr><th>Ofrecido</th><th>Pedido</th><th>Intento</th><th>Orden en la corrida</th><th>Puntaje al ofrecer</th><th>Resultado</th><th>Motivo</th><th>Responsable</th></tr></thead><tbody>
+        ${attempts.map((a) => html`<tr><td class="small">${fmtDate(a.offered_at)}</td><td><a href="/admin/pedidos/${a.order_id}">${a.public_code}</a></td><td>${a.attempt_number}</td><td>${rankOf(a)}</td><td>${a.snap_score ?? '-'}</td>
+          <td>${a.outcome}</td><td class="small">${reasonLabel(ctx, a.reason_code)}</td><td>${a.outcome === 'aceptado' || a.outcome === 'pendiente' ? '-' : respBadge(a.responsible ?? 'comercio')}</td></tr>`)}
+      </tbody></table></div>` : html`<p class="muted">Todavía no recibió ofertas.</p>`}
+      <h2>Historial de puntajes</h2><div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Puntaje</th><th>Config</th></tr></thead><tbody>${snaps.slice(0, 15).map((x) => html`<tr><td class="small">${fmtDate(x.computed_at)}</td><td>${x.score}</td><td>v${x.config_version_id}</td></tr>`)}</tbody></table></div>
+      <h2>Inventario</h2><p class="small muted">Se considera actualizado si se informó en las últimas ${active.cfg.maxInventoryAgeHours} h.</p><div class="tablewrap"><table><tbody>${inv.map((i) => html`<tr><td>${i.name}</td><td>${i.quantity}</td><td>${i.offered ? 'ofrecido' : 'no ofrecido'}</td><td>${fmtDate(i.updated_at)}</td></tr>`)}</tbody></table></div>`));
   });
 
   const configPage = (json: string, errors?: string[], saved?: boolean) => {

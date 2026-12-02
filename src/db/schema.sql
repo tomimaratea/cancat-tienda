@@ -400,3 +400,35 @@ CREATE TABLE IF NOT EXISTS alternative_notice_requests (
   created_at   TEXT NOT NULL,
   notified_at  TEXT
 );
+
+-- Catálogo configurable de motivos de falta (se siembra desde DEFAULT_ISSUE_REASONS).
+CREATE TABLE IF NOT EXISTS issue_reasons (
+  code            TEXT PRIMARY KEY,
+  label           TEXT NOT NULL,
+  responsible     TEXT NOT NULL CHECK (responsible IN ('comercio','comprador','cancat','operador_logistico','fuerza_mayor','a_determinar')),
+  kinds           TEXT NOT NULL,
+  counts_as_stock INTEGER NOT NULL DEFAULT 0,
+  system_only     INTEGER NOT NULL DEFAULT 0,
+  requires_detail INTEGER NOT NULL DEFAULT 0,
+  active          INTEGER NOT NULL DEFAULT 1,
+  updated_at      TEXT NOT NULL,
+  updated_by      TEXT NOT NULL
+);
+
+-- Cancelaciones, faltas de entrega, faltantes y reclamos con motivo estructurado y responsable.
+-- Solo las filas con responsible = 'comercio' cuentan en el puntaje del comercio.
+CREATE TABLE IF NOT EXISTS order_issues (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id        TEXT NOT NULL REFERENCES orders(id),
+  merchant_id     TEXT REFERENCES merchants(id),
+  kind            TEXT NOT NULL CHECK (kind IN ('cancelacion','falta_entrega','faltante','reclamo')),
+  reason_code     TEXT NOT NULL REFERENCES issue_reasons(code),
+  responsible     TEXT NOT NULL CHECK (responsible IN ('comercio','comprador','cancat','operador_logistico','fuerza_mayor','a_determinar')),
+  detail          TEXT,
+  declared_by     TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  reviewed_by     TEXT,
+  reviewed_at     TEXT,
+  review_note     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_issues_merchant ON order_issues(merchant_id, created_at);

@@ -1,10 +1,10 @@
-import { REJECTION_REASONS, RejectionCode } from '../config/defaults.js';
 import { Ctx } from '../context.js';
 import { all, get, run, tx } from '../db/index.js';
 import { CandidateInput, evaluateCandidate, Evaluation, haversineKm, rankCandidates } from '../domain/ranking.js';
 import { CANCEL_REASON, ORDER_STATUS, PAYMENT_STATUS } from '../domain/states.js';
 import { addMinutes, logEvent, money, queueEmailOnce, transition } from './core.js';
 import { ActiveConfig, currentScore, getConfigVersion } from './scores.js';
+import { IssueError, resolveReason } from './issues.js';
 
 const OPEN_ASSIGNED = [ORDER_STATUS.ACEPTADO_POR_COMERCIO, ORDER_STATUS.CONFIRMADO, ORDER_STATUS.DEMO_COMPLETADA, ORDER_STATUS.LISTO_PARA_RETIRO];
 
@@ -149,7 +149,7 @@ export async function offerNext(ctx: Ctx, orderId: string): Promise<OfferResult>
 
 function cancelWithoutMerchant(ctx: Ctx, orderId: string) {
   releaseReservations(ctx, orderId);
-  transition(ctx, orderId, ORDER_STATUS.CANCELADO, 'sistema', { cancel_reason: CANCEL_REASON.SIN_COMERCIO, assigned_merchant_id: null });
+  transition(ctx, orderId, ORDER_STATUS.CANCELADO, 'sistema', { cancel_reason: CANCEL_REASON.SIN_COMERCIO, cancel_reason_code: 'sin_comercio_disponible', assigned_merchant_id: null });
 }
 
 async function notifyNoMerchant(ctx: Ctx, orderId: string) {
@@ -172,11 +172,20 @@ export async function respondToOffer(
   ctx: Ctx,
   attemptId: number,
   merchantId: string,
-  decision: 'aceptar' | 'rechazar' | RejectionCode,
+  decision: string,
   reason?: string,
 ): Promise<'aceptado' | 'rechazado' | 'sin_stock'> {
-  const code: RejectionCode | null = decision === 'aceptar' ? null : decision === 'rechazar' ? 'otro' : decision;
-  if (code && !(code in REJECTION_REASONS)) throw new OfferError('Motivo inválido');
+  // 'rechazar' sin motivo se registra como "otro", que exige detalle.
+  const code: string | null = decision === 'aceptar' ? null : decision === 'rechazar' ? 'otro' : decision;
+  let reasonDef: ReturnType<typeof resolveReason> | null = null;
+  if (code) {
+    try {
+      reasonDef = resolveReason(ctx, 'rechazo', code, reason, { byMerchant: true });
+    } catch (e) {
+      if (e instanceof IssueError) throw new OfferError(e.message);
+      throw e;
+    }
+  }
   const outcome = tx(ctx.db, () => {
     const att = get<any>(ctx.db, 'SELECT * FROM assignment_attempts WHERE id = ?', attemptId);
     if (!att || att.merchant_id !== merchantId) throw new OfferError('Oferta inexistente');
@@ -187,10 +196,11 @@ export async function respondToOffer(
     if (order.status !== ORDER_STATUS.BUSCANDO_COMERCIO) throw new OfferError('El pedido ya no está disponible');
     const nowIso = now.toISOString();
 
-    if (code) {
-      const out = REJECTION_REASONS[code].cuentaComoStock ? 'sin_stock' : 'rechazado';
-      run(ctx.db, 'UPDATE assignment_attempts SET outcome = ?, reason_code = ?, reason = ?, responded_at = ? WHERE id = ?', out, code, reason ?? null, nowIso, attemptId);
-      logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: out, motivo: code, detalle: reason ?? null });
+    if (reasonDef) {
+      const out = reasonDef.countsAsStock ? 'sin_stock' : 'rechazado';
+      run(ctx.db, 'UPDATE assignment_attempts SET outcome = ?, reason_code = ?, reason = ?, responsible = ?, responded_at = ? WHERE id = ?',
+        out, reasonDef.code, reason ?? null, reasonDef.responsible, nowIso, attemptId);
+      logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: out, motivo: reasonDef.code, responsable: reasonDef.responsible, detalle: reason ?? null });
       return out;
     }
 
@@ -198,7 +208,7 @@ export async function respondToOffer(
     const short = items.filter((i) => availableStock(ctx, merchantId, i.product_id, order.id).available < i.quantity);
     if (short.length) {
       run(
-        ctx.db, "UPDATE assignment_attempts SET outcome = ?, reason_code = 'sin_stock', reason = ?, responded_at = ? WHERE id = ?",
+        ctx.db, "UPDATE assignment_attempts SET outcome = ?, reason_code = 'sin_stock', responsible = 'comercio', reason = ?, responded_at = ? WHERE id = ?",
         'sin_stock', `Aceptó sin stock suficiente registrado (${short.map((s) => s.product_id).join(', ')})`, nowIso, attemptId,
       );
       logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: 'sin_stock' });
@@ -220,8 +230,9 @@ export async function respondToOffer(
     const log = logisticsFor(ctx, m, order, pc, items);
     if (!log.ok) {
       releaseReservations(ctx, order.id);
-      run(ctx.db, "UPDATE assignment_attempts SET outcome = 'rechazado', reason_code = 'sin_logistica', reason = ?, responded_at = ? WHERE id = ?", log.detail, nowIso, attemptId);
-      logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: 'rechazado', motivo: 'sin_logistica' });
+      // El operador logístico no cotizó al confirmar: no es responsabilidad del comercio.
+      run(ctx.db, "UPDATE assignment_attempts SET outcome = 'rechazado', reason_code = 'problema_logistico', responsible = 'operador_logistico', reason = ?, responded_at = ?, reviewed_by = 'sistema', reviewed_at = ?, review_note = 'El operador logístico no cotizó el envío al confirmar' WHERE id = ?", log.detail, nowIso, nowIso, attemptId);
+      logEvent(ctx, order.id, 'oferta_respondida', 'sistema', { merchant_id: merchantId, resultado: 'rechazado', motivo: 'problema_logistico', responsable: 'operador_logistico' });
       return 'rechazado' as const;
     }
     const shipping = log.costCents;
@@ -264,7 +275,7 @@ export async function processTimeouts(ctx: Ctx): Promise<{ expiredOffers: number
     ctx.db, "SELECT id, order_id, merchant_id FROM assignment_attempts WHERE outcome = 'pendiente' AND deadline_at < ?", nowIso,
   );
   for (const a of expired) {
-    run(ctx.db, "UPDATE assignment_attempts SET outcome = 'sin_respuesta', reason_code = 'sin_respuesta', responded_at = ?, reason = 'Plazo vencido' WHERE id = ? AND outcome = 'pendiente'", nowIso, a.id);
+    run(ctx.db, "UPDATE assignment_attempts SET outcome = 'sin_respuesta', reason_code = 'sin_respuesta', responsible = 'comercio', responded_at = ?, reason = 'Plazo vencido' WHERE id = ? AND outcome = 'pendiente'", nowIso, a.id);
     logEvent(ctx, a.order_id, 'oferta_vencida', 'sistema', { merchant_id: a.merchant_id });
     await offerNext(ctx, a.order_id);
   }
@@ -278,7 +289,7 @@ export async function processTimeouts(ctx: Ctx): Promise<{ expiredOffers: number
   for (const o of stale) {
     tx(ctx.db, () => {
       releaseReservations(ctx, o.id);
-      transition(ctx, o.id, ORDER_STATUS.CANCELADO, 'sistema', { cancel_reason: CANCEL_REASON.RESERVA_VENCIDA });
+      transition(ctx, o.id, ORDER_STATUS.CANCELADO, 'sistema', { cancel_reason: CANCEL_REASON.RESERVA_VENCIDA, cancel_reason_code: 'reserva_vencida_sin_pago' });
     });
   }
   const shipped = advanceSimulatedShipments(ctx);

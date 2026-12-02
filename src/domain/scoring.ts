@@ -144,3 +144,33 @@ export function validateConfig(cfg: AssignmentConfig): string[] {
   if (!(cfg.minScore >= 0 && cfg.minScore <= 100)) errs.push('minScore debe estar entre 0 y 100.');
   return errs;
 }
+
+/**
+ * Explicación en palabras de cada factor, con los números que lo producen. Cuando hay pocas
+ * observaciones lo dice: el valor se acerca al neutro por el suavizado.
+ */
+export function explainScore(b: ScoreBreakdown, cfg: AssignmentConfig): Record<ScoreFactor, string[]> {
+  const m = b.inputs;
+  const few = (n: number) => (n < cfg.priorWeight ? ` Con ${n} ${n === 1 ? 'caso' : 'casos'} el valor todavía se acerca al neutro (${Math.round(cfg.prior * 100)} %).` : '');
+  const offersOk = Math.max(0, m.offers - m.stockFailures);
+  return {
+    inventario: [
+      `Stock confirmado en ${offersOk} de ${m.offers} ofertas atribuibles (${m.stockFailures} faltantes de stock o de entrega atribuibles).${few(m.offers)}`,
+      `Inventario actualizado a tiempo ${m.inventoryDaysFresh} de ${m.inventoryDays} días observados.${few(m.inventoryDays)}`,
+    ],
+    aceptacion_y_plazos: [
+      `Aceptó a tiempo ${m.acceptedInTime} de ${m.offers} ofertas atribuibles. Los rechazos por causas ajenas (operador logístico, fuerza mayor, CanCat, comprador o a determinar) no cuentan.${few(m.offers)}`,
+      `Entregó en plazo ${m.fulfilledOnTime} de ${m.fulfilled} pedidos cumplidos.${few(m.fulfilled)}`,
+    ],
+    incumplimientos: [
+      `${m.attributableIncidents} cancelaciones, faltas de entrega, faltantes o reclamos atribuibles sobre ${m.fulfilled} pedidos cumplidos. El factor llega a 0 con una tasa de ${Math.round(cfg.incidentRateForZero * 100)} %.`,
+    ],
+    atencion_posventa: [
+      `Resolvió en plazo ${m.ticketsResolvedInSla} de ${m.tickets} consultas y reclamos derivados.${few(m.tickets)}`,
+    ],
+    capacitacion_marca: [
+      m.trainingsRequired ? `Capacitaciones completas: ${m.trainingsCompleted} de ${m.trainingsRequired}.` : `Sin capacitaciones exigidas cargadas: se usa el valor neutro.`,
+      m.brandAuditItemsTotal ? `Auditoría de marca: ${m.brandAuditItemsPassed} de ${m.brandAuditItemsTotal} puntos aprobados.` : `Sin auditoría de marca cargada: se usa el valor neutro.`,
+    ],
+  };
+}

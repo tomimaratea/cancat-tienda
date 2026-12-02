@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_ASSIGNMENT_CONFIG } from '../config/defaults.js';
+import { DEFAULT_ASSIGNMENT_CONFIG, DEFAULT_ISSUE_REASONS } from '../config/defaults.js';
 
 export type DB = DatabaseSync;
 
@@ -22,6 +22,28 @@ export function migrate(db: DB): DB {
   const ocols = new Set((db.prepare('PRAGMA table_info(orders)').all() as { name: string }[]).map((c) => c.name));
   if (!ocols.has('is_simulation')) db.exec('ALTER TABLE orders ADD COLUMN is_simulation INTEGER NOT NULL DEFAULT 0');
   if (!ocols.has('demo_completed_at')) db.exec('ALTER TABLE orders ADD COLUMN demo_completed_at TEXT');
+  if (!ocols.has('cancel_reason_code')) db.exec('ALTER TABLE orders ADD COLUMN cancel_reason_code TEXT');
+  const acols = new Set((db.prepare('PRAGMA table_info(assignment_attempts)').all() as { name: string }[]).map((c) => c.name));
+  for (const c of ['responsible', 'reviewed_by', 'reviewed_at', 'review_note']) if (!acols.has(c)) db.exec(`ALTER TABLE assignment_attempts ADD COLUMN ${c} TEXT`);
+  // Motivos: se agregan los que falten; los ya existentes conservan lo que haya editado CanCat.
+  const now = new Date().toISOString();
+  const ins = db.prepare(
+    `INSERT OR IGNORE INTO issue_reasons (code, label, responsible, kinds, counts_as_stock, system_only, requires_detail, active, updated_at, updated_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'sistema')`,
+  );
+  for (const r of DEFAULT_ISSUE_REASONS) {
+    ins.run(r.code, r.label, r.responsible, r.kinds.join(','), r.countsAsStock ? 1 : 0, r.systemOnly ? 1 : 0, r.requiresDetail ? 1 : 0, now);
+  }
+  // Bases anteriores: los incidentes atribuibles registrados como eventos pasan a order_issues.
+  const nIssues = (db.prepare('SELECT COUNT(*) AS n FROM order_issues').get() as { n: number }).n;
+  if (nIssues === 0) {
+    db.exec(`INSERT INTO order_issues (order_id, merchant_id, kind, reason_code, responsible, detail, declared_by, created_at)
+      SELECT order_id, json_extract(data_json,'$.merchant_id'),
+             CASE json_extract(data_json,'$.tipo') WHEN 'faltante' THEN 'faltante' WHEN 'reclamo' THEN 'reclamo' ELSE 'cancelacion' END,
+             CASE json_extract(data_json,'$.tipo') WHEN 'faltante' THEN 'faltante_en_entrega' WHEN 'reclamo' THEN 'reclamo_procedente' ELSE 'otro' END,
+             'comercio', json_extract(data_json,'$.nota'), actor, created_at
+        FROM order_events WHERE type = 'incidente_atribuible'`);
+  }
   const hasConfig = db.prepare('SELECT COUNT(*) AS n FROM config_versions').get() as { n: number };
   if (hasConfig.n === 0) {
     db.prepare(

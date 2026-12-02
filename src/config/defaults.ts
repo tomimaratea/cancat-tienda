@@ -33,6 +33,81 @@ export const REJECTION_REASONS = {
 export type RejectionCode = keyof typeof REJECTION_REASONS;
 export const NO_RESPONSE_LABEL = 'Sin respuesta en plazo';
 
+/**
+ * Quién causó una falta (rechazo, cancelación, falta de entrega, faltante o reclamo).
+ * Solo lo que es responsabilidad del COMERCIO cuenta en su puntaje. Lo causado por el
+ * comprador, CanCat, el operador logístico o fuerza mayor no se le atribuye, y "a determinar"
+ * queda neutro hasta que una persona de CanCat lo clasifique con evidencia.
+ */
+export const RESPONSIBLES = {
+  comercio: 'Comercio',
+  comprador: 'Comprador',
+  cancat: 'CanCat',
+  operador_logistico: 'Operador logístico',
+  fuerza_mayor: 'Fuerza mayor',
+  a_determinar: 'A determinar (revisión de CanCat)',
+} as const;
+export type Responsible = keyof typeof RESPONSIBLES;
+
+/** Tipos de eventos de falta que se analizan en el panel interno. */
+export const ISSUE_KINDS = {
+  rechazo: 'Rechazo de la oferta',
+  sin_stock: 'Faltante de stock al ofrecer',
+  sin_respuesta: 'Sin respuesta en plazo',
+  cancelacion: 'Cancelación',
+  falta_entrega: 'Falta de entrega',
+  faltante: 'Faltante en la entrega',
+  reclamo: 'Reclamo procedente',
+} as const;
+export type IssueKind = keyof typeof ISSUE_KINDS;
+
+export interface IssueReasonDef {
+  code: string;
+  label: string;
+  /** Responsable por defecto. CanCat puede reclasificar cada caso con evidencia. */
+  responsible: Responsible;
+  /** En qué tipos de evento se puede usar. */
+  kinds: IssueKind[];
+  /** Afecta la confiabilidad del stock declarado (factor inventario). */
+  countsAsStock: boolean;
+  /** Lo registra el sistema; el comercio no lo puede elegir. */
+  systemOnly: boolean;
+  /** Exige un detalle escrito. */
+  requiresDetail: boolean;
+}
+
+/**
+ * Catálogo inicial de motivos. Se copia a la tabla `issue_reasons` al crear la base y desde
+ * ahí se administra en /admin/motivos (etiqueta, responsable por defecto, activo y nuevos
+ * motivos). Los códigos existentes de REJECTION_REASONS se conservan.
+ */
+const R = (
+  code: string, label: string, responsible: Responsible, kinds: IssueKind[],
+  opts: { stock?: boolean; system?: boolean; detail?: boolean } = {},
+): IssueReasonDef => ({ code, label, responsible, kinds, countsAsStock: !!opts.stock, systemOnly: !!opts.system, requiresDetail: !!opts.detail });
+
+export const DEFAULT_ISSUE_REASONS: IssueReasonDef[] = [
+  R('sin_stock', 'Stock incorrecto o insuficiente', 'comercio', ['rechazo', 'sin_stock', 'cancelacion', 'falta_entrega'], { stock: true }),
+  R('producto_danado_o_vencido', 'Producto dañado o vencido', 'comercio', ['rechazo', 'sin_stock', 'cancelacion', 'falta_entrega'], { stock: true }),
+  R('faltante_en_entrega', 'Entregó menos unidades o productos', 'comercio', ['faltante'], { stock: true }),
+  R('sin_respuesta', 'Comercio sin respuesta en plazo', 'comercio', ['sin_respuesta'], { system: true }),
+  R('capacidad_completa', 'Capacidad del día agotada', 'comercio', ['rechazo', 'cancelacion']),
+  R('sin_logistica', 'Sin repartidor propio disponible', 'comercio', ['rechazo', 'cancelacion', 'falta_entrega']),
+  R('fuera_de_horario', 'Fuera del horario de atención', 'comercio', ['rechazo']),
+  R('zona_no_cubierta_hoy', 'No llega a esa zona hoy', 'comercio', ['rechazo']),
+  R('local_cerrado_imprevisto', 'Local cerrado o imprevisto operativo', 'comercio', ['rechazo', 'cancelacion', 'falta_entrega']),
+  R('reclamo_procedente', 'Reclamo procedente del comprador', 'comercio', ['reclamo']),
+  R('problema_logistico', 'Problema del operador logístico', 'operador_logistico', ['rechazo', 'cancelacion', 'falta_entrega']),
+  R('direccion_incompleta', 'Dirección incompleta o comprador ausente', 'comprador', ['cancelacion', 'falta_entrega']),
+  R('cancelacion_comprador', 'Cancelación del comprador', 'comprador', ['cancelacion']),
+  R('reserva_vencida_sin_pago', 'El comprador no completó el pago a tiempo', 'comprador', ['cancelacion'], { system: true }),
+  R('pago_rechazado', 'Pago rechazado', 'a_determinar', ['cancelacion'], { system: true }),
+  R('sin_comercio_disponible', 'Ningún comercio disponible para el pedido', 'cancat', ['cancelacion'], { system: true }),
+  R('error_cancat', 'Error de CanCat o de la plataforma', 'cancat', ['rechazo', 'cancelacion', 'falta_entrega']),
+  R('fuerza_mayor', 'Fuerza mayor (clima, corte de servicios, etc.)', 'fuerza_mayor', ['rechazo', 'cancelacion', 'falta_entrega']),
+  R('otro', 'Otro motivo documentado', 'a_determinar', ['rechazo', 'cancelacion', 'falta_entrega', 'faltante', 'reclamo'], { detail: true }),
+];
+
 export interface AssignmentConfig {
   /** Pesos de cada factor del puntaje. Deben sumar 1. */
   weights: Record<ScoreFactor, number>;
@@ -130,6 +205,11 @@ export const STORE_CONFIG = {
    */
   withdrawalDays: 10,
   currency: 'ARS',
+  /**
+   * Los precios del catálogo son orientativos: CanCat no publica una lista de precios al
+   * público. Mientras sea true, la tienda los rotula "Precio de referencia".
+   */
+  pricesAreReference: true,
   paymentMethodsDescription:
     'Tarjeta de crédito o débito y otros medios que habilite el procesador de pagos (a definir: integración de pagos pendiente).',
   consumerAgencyUrl: 'https://www.argentina.gob.ar/produccion/defensadelconsumidor',

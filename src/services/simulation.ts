@@ -4,6 +4,7 @@
  * (compradores, códigos, respuestas) es ficticio.
  */
 import { REJECTION_REASONS, RejectionCode } from '../config/defaults.js';
+import { registerIssue } from './issues.js';
 import { Ctx, DemoClock } from '../context.js';
 import { all, get } from '../db/index.js';
 import { ORDER_STATUS } from '../domain/states.js';
@@ -89,7 +90,7 @@ export async function simulateScenario(ctx: Ctx, n = 30, days = 14, seed = 42) {
   const startOffset = clock.offsetMs;
   clock.offsetMs = startOffset - days * 86400_000;
   const step = (days * 24 * 60) / n;
-  const summary = { pedidos: 0, demosCompletadas: 0, sinComercio: 0, reclamos: 0, arrepentimientos: 0 };
+  const summary = { pedidos: 0, demosCompletadas: 0, sinComercio: 0, reclamos: 0, arrepentimientos: 0, faltasEntrega: 0 };
 
   // Acciones futuras (entregas, reclamos, arrepentimientos) en orden temporal.
   type Job = { at: number; run: () => Promise<void> | void };
@@ -146,6 +147,12 @@ export async function simulateScenario(ctx: Ctx, n = 30, days = 14, seed = 42) {
       later(t1, () => merchantUpdateFulfillment(ctx, m, id, 'enviado'));
       const ownFleet = get<any>(ctx.db, 'SELECT delivery_mode FROM merchants WHERE id = ?', m).delivery_mode === 'propia';
       doneAt = t1 + (ownFleet ? 120 + rnd() * 1800 : 160);
+      // Algunos intentos de entrega fallan (simulado) con motivos de distintos responsables.
+      if (rnd() < 0.18) {
+        const code = pick(ownFleet ? ['direccion_incompleta', 'sin_logistica', 'fuerza_mayor'] : ['direccion_incompleta', 'problema_logistico', 'fuerza_mayor']);
+        summary.faltasEntrega++;
+        later(t1 + 30, () => { registerIssue(ctx, { orderId: id, kind: 'falta_entrega', reasonCode: code, detail: 'Intento de entrega fallido (simulado)', by: `comercio:${m}`, byMerchant: true }); });
+      }
       if (ownFleet) later(doneAt, () => merchantUpdateFulfillment(ctx, m, id, 'entregado'));
     } else {
       const t1 = 60 + rnd() * 240;

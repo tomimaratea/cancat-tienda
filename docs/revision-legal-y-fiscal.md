@@ -28,6 +28,11 @@
   verificables (los pesos están en `src/config/defaults.ts`), y definir cómo se notifican los
   cambios y cómo puede el comercio pedir revisión de un incumplimiento que se le atribuyó.
 - Estándares de marca y capacitación auditables, con evidencia.
+- **Motivos y responsables de las faltas:** el catálogo de motivos (`/admin/motivos`) define qué
+  cuenta como responsabilidad del comercio (por ejemplo, capacidad agotada o falta de repartidor
+  propio) y qué no (comprador, CanCat, operador logístico, fuerza mayor). Conviene incorporarlo al
+  contrato, junto con el procedimiento de revisión de las causas ajenas que declara el comercio y
+  cómo puede pedir que se reclasifique un caso.
 - **Rol de cada parte en el tratamiento de datos**, uso permitido de los datos del comprador
   (solo para vender, facturar y entregar; publicidad solo con consentimiento separado),
   confidencialidad, seguridad y destrucción.

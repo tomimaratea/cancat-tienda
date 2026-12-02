@@ -103,7 +103,7 @@ describe('web', () => {
     expect(busq.text).toContain('Piedra Bentonita Lavanda');
     expect(busq.text).toMatch(/1 producto\b/);
     const vacio = await request(app).get('/?q=zzzz');
-    expect(vacio.text).toMatch(/No encontramos productos/);
+    expect(vacio.text).toMatch(/No hay productos que coincidan/);
     const cat = await request(app).get('/?categoria=' + encodeURIComponent('Piedras sílicas') + '&orden=precio_asc');
     const i1 = cat.text.indexOf('Piedra Silica Clásica'), i2 = cat.text.indexOf('Piedra Silica Lavanda');
     expect(i1).toBeGreaterThan(0);

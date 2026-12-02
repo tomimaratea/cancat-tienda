@@ -114,6 +114,14 @@ td,th{font-variant-numeric:tabular-nums}
 .filters label{margin:0 0 4px;font-size:14px}
 @media (max-width:560px){.filters{grid-template-columns:1fr 1fr}.filters > div:last-child{grid-column:1/-1}}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.chips a{border:1px solid var(--line);border-radius:999px;padding:6px 14px;text-decoration:none;color:var(--ink);background:var(--card);font-size:15px}.chips a[aria-current=true]{background:var(--brand);color:var(--brand-ink);border-color:var(--brand);font-weight:600}
+.filters-catalog{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) auto;max-width:920px}
+.range{border:0;padding:0;margin:0;display:grid;grid-template-columns:1fr auto 1fr;gap:6px;align-items:center;min-width:0}.range legend{font-size:14px;font-weight:500;margin:0 0 4px;padding:0}
+@media (max-width:760px){.filters-catalog{grid-template-columns:1fr 1fr}.filters-catalog .range{grid-column:1/-1}}
+.active-filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+.fchip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--brand);background:var(--card);color:var(--ink);border-radius:999px;padding:3px 12px;font-size:14px;text-decoration:none}.fchip:hover{background:var(--bg)}.fchip span{font-weight:700}
+.price-kind{margin-top:6px}
+.filters-admin{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;align-items:end;margin:12px 0 4px}.filters-admin label{margin:0 0 4px;font-size:14px}
+.spark{display:inline-flex;align-items:flex-end;gap:2px;height:28px}.spark i{display:block;width:6px;background:var(--brand);border-radius:2px 2px 0 0}
 .notice{background:var(--demo);color:var(--demo-ink);border-radius:10px;padding:10px 14px}
 .success{background:var(--ok-bg);color:var(--ok);border-radius:10px;padding:10px 14px;margin:12px 0}
 .status{display:flex;gap:14px;align-items:flex-start}.spinner{width:28px;height:28px;border-radius:999px;border:3px solid var(--line);border-top-color:var(--brand);animation:spin 1s linear infinite;flex:none;margin-top:4px}
@@ -152,8 +160,8 @@ const LOGO_IMG = `<img src="data:image/svg+xml;base64,${(typeof Buffer !== 'unde
 export const FONT_LINKS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;700&display=swap">';
 
 const ADMIN_NAV: [string, string][] = [
-  ['/admin', 'Tablero'], ['/admin/pedidos', 'Pedidos'], ['/admin/comercios', 'Comercios'], ['/admin/atencion', 'Atención'],
-  ['/admin/arrepentimientos', 'Arrepentimientos'], ['/admin/correos', 'Correos'], ['/admin/config', 'Asignación'],
+  ['/admin', 'Tablero'], ['/admin/pedidos', 'Pedidos'], ['/admin/incidencias', 'Incidencias'], ['/admin/comercios', 'Comercios'], ['/admin/atencion', 'Atención'],
+  ['/admin/arrepentimientos', 'Arrepentimientos'], ['/admin/correos', 'Correos'], ['/admin/config', 'Asignación'], ['/admin/motivos', 'Motivos'],
   ['/admin/prospectos', 'Prospectos'], ['/admin/integraciones', 'Integraciones'],
 ];
 

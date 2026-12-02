@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { REJECTION_REASONS } from '../../config/defaults.js';
+import { RESPONSIBLES } from '../../config/defaults.js';
+import { listReasons } from '../../services/issues.js';
 import { Ctx } from '../../context.js';
 import { all, get } from '../../db/index.js';
 import { STATUS_LABEL } from '../../domain/states.js';
@@ -62,6 +63,7 @@ export function merchantRoutes(ctx: Ctx): Router {
     const withdrawals = withdrawalsForMerchant(ctx, m.id);
     const msg = req.query.msg ? [String(req.query.msg)] : undefined;
     const active = orders.filter((o: any) => ['aceptado_por_comercio', 'confirmado', 'demo_completada', 'enviado', 'listo_para_retiro'].includes(o.status)).length;
+    const rejectReasons = listReasons(ctx, { kind: 'rechazo', forMerchant: true });
     res.send(page(m.trade_name, html`<div class="page-head"><h1>${m.trade_name}</h1><a class="btn secondary" href="/comercio/inventario">Actualizar inventario</a></div>
       ${m.is_demo ? html`<p><span class="badge sim">Comercio ficticio de demostración</span></p>` : ''}
       ${errorsBox(msg)}
@@ -80,8 +82,8 @@ export function merchantRoutes(ctx: Ctx): Router {
         <details style="margin-top:10px"><summary>No puedo tomarlo</summary>
         <form method="post" action="/comercio/ofertas/${o.attempt_id}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px">
           <div style="flex:1;min-width:200px"><label for="code-${o.attempt_id}">No puedo tomarlo porque…</label><select id="code-${o.attempt_id}" name="decision">
-            ${Object.entries(REJECTION_REASONS).map(([code, r]) => html`<option value="${code}">${r.label}</option>`)}</select></div>
-          <div style="flex:1;min-width:200px"><label for="reason-${o.attempt_id}">Detalle (opcional)</label><input id="reason-${o.attempt_id}" name="reason"></div>
+            ${rejectReasons.map((r) => html`<option value="${r.code}">${r.label}</option>`)}</select></div>
+          <div style="flex:1;min-width:200px"><label for="reason-${o.attempt_id}">Detalle (obligatorio si elegís "otro")</label><input id="reason-${o.attempt_id}" name="reason"></div>
           <button class="secondary">Rechazar</button>
         </form></details></div>`)}
       <h2>Mis pedidos</h2>
@@ -96,7 +98,7 @@ export function merchantRoutes(ctx: Ctx): Router {
 
   r.post('/ofertas/:id', auth, async (req, res, next) => {
     const d = String(req.body.decision);
-    if (d !== 'aceptar' && d !== 'rechazar' && !(d in REJECTION_REASONS)) return res.redirect(303, '/comercio/panel');
+    if (!d) return res.redirect(303, '/comercio/panel');
     try {
       await respondToOffer(ctx, Number(req.params.id), res.locals.merchant.id, d as any, String(req.body.reason ?? '') || undefined);
       res.redirect(303, '/comercio/panel');
@@ -110,6 +112,7 @@ export function merchantRoutes(ctx: Ctx): Router {
     const m = res.locals.merchant;
     const v = merchantOrderView(ctx, m.id, req.params.id);
     if (!v) return res.status(404).send(page('Pedido', html`<p>Pedido no encontrado.</p>`));
+    const cancelReasons = listReasons(ctx, { kind: 'cancelacion', forMerchant: true });
     const { order, items, buyer, invoice } = v;
     const msg = req.query.msg ? [String(req.query.msg)] : undefined;
     res.send(page(`Pedido ${order.public_code}`, html`<p><a href="/comercio/panel">← Panel</a></p>
@@ -132,8 +135,16 @@ export function merchantRoutes(ctx: Ctx): Router {
         <form method="post" action="/comercio/pedidos/${order.id}/estado" style="display:flex;flex-wrap:wrap;gap:8px">
           ${order.delivery_method === 'envio' ? html`<button name="action" value="enviado">Marcar enviado</button>` : html`<button name="action" value="listo_para_retiro">Listo para retirar</button>`}
           <button name="action" value="entregado">Marcar entregado</button>
-          <button class="secondary" name="action" value="cancelar">No puedo cumplir (cancelar)</button>
-        </form></div>
+        </form>
+        <details style="margin-top:12px"><summary>No puedo cumplir este pedido</summary>
+        <form method="post" action="/comercio/pedidos/${order.id}/estado" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px">
+          <input type="hidden" name="action" value="cancelar">
+          <div style="flex:1;min-width:220px"><label for="cancel-code">Motivo</label><select id="cancel-code" name="reasonCode" required>
+            ${cancelReasons.map((r) => html`<option value="${r.code}">${r.label}${r.responsible === 'comercio' ? '' : ` (${RESPONSIBLES[r.responsible]})`}</option>`)}</select></div>
+          <div style="flex:1;min-width:220px"><label for="cancel-note">Detalle</label><input id="cancel-note" name="note"></div>
+          <button class="secondary">Cancelar el pedido</button>
+        </form>
+        <p class="small muted">Si la causa no es tuya (comprador, operador logístico, fuerza mayor), no cuenta en tu puntaje: CanCat la revisa con la evidencia del caso.</p></details></div>
       ${order.is_simulation ? html`<div class="card"><h2>Factura</h2><p>No corresponde: pedido de demostración, sin venta.</p></div>` : html`<div class="card"><h2>Factura</h2>
         ${invoice?.invoice_number ? html`<p>Informada: ${invoice.invoice_type} ${invoice.invoice_number} (${fmtDate(invoice.informed_at)}). No verificada por CanCat.</p>` : html`<p>Emití la factura desde tu sistema de facturación y luego informala acá.</p>`}
         <form method="post" action="/comercio/pedidos/${order.id}/factura" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
@@ -146,7 +157,7 @@ export function merchantRoutes(ctx: Ctx): Router {
     const a = String(req.body.action);
     if (!['enviado', 'listo_para_retiro', 'entregado', 'cancelar'].includes(a)) return res.redirect(303, `/comercio/pedidos/${req.params.id}`);
     try {
-      merchantUpdateFulfillment(ctx, res.locals.merchant.id, req.params.id, a as any);
+      merchantUpdateFulfillment(ctx, res.locals.merchant.id, req.params.id, a as any, String(req.body.note ?? '').trim() || undefined, req.body.reasonCode ? String(req.body.reasonCode) : undefined);
       res.redirect(303, `/comercio/pedidos/${req.params.id}`);
     } catch (e: any) {
       res.redirect(303, `/comercio/pedidos/${req.params.id}?msg=${encodeURIComponent(e.message)}`);
