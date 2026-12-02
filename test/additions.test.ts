@@ -13,14 +13,14 @@ describe('cupones de origen', () => {
 
   it('aplica 15% sobre productos, registra el origen y que lo absorbe CanCat', async () => {
     const ctx = setup();
-    const { id } = await placeOrder(ctx, [['p-perro-adulto-15', 1]], buyer({ couponCode: 'El Cantón', deliveryMethod: 'retiro', streetAddress: '' }));
+    const { id } = await placeOrder(ctx, [['p-silica-lavanda-38', 1]], buyer({ couponCode: 'El Cantón', deliveryMethod: 'retiro', streetAddress: '' }));
     const o = order(ctx, id);
     expect(o.origin).toBe('El Cantón');
-    expect(o.discount_cents).toBe(Math.round(4590000 * 0.15 / 100) * 100);
+    expect(o.discount_cents).toBe(Math.round(1250000 * 0.15 / 100) * 100);
     expect(o.discount_funded_by).toBe('cancat');
     const a = pendingAttempt(ctx, id);
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
-    expect(order(ctx, id).total_cents).toBe(4590000 - o.discount_cents);
+    expect(order(ctx, id).total_cents).toBe(1250000 - o.discount_cents);
   });
 
   it('rechaza un cupón inexistente', async () => {

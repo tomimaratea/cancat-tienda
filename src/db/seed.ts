@@ -5,6 +5,7 @@
  */
 import { Ctx } from '../context.js';
 import { get, run, tx } from './index.js';
+import { CANCAT_PRODUCTS } from './catalog-cancat.js';
 
 /** Zona piloto: radio de 15 km desde El Cantón (Escobar). Centroides aproximados. */
 export const PILOT_CENTER = { name: 'El Cantón (Escobar)', lat: -34.3397, lng: -58.7435, radiusKm: 15 };
@@ -18,19 +19,9 @@ const POSTAL_CODES: [string, string, number, number][] = [
   ['1627', 'Matheu', -34.3800, -58.8300],
 ];
 
-const PRODUCTS = [
-  ['p-perro-adulto-15', 'CC-PER-AD-15', 'Alimento balanceado perro adulto', 'Alimento completo para perros adultos de razas medianas.', 'perro', 'Bolsa 15 kg', 4590000],
-  ['p-perro-cachorro-3', 'CC-PER-CA-3', 'Alimento balanceado cachorro', 'Fórmula para cachorros hasta 12 meses.', 'perro', 'Bolsa 3 kg', 1290000],
-  ['p-gato-adulto-7', 'CC-GAT-AD-7', 'Alimento balanceado gato adulto', 'Alimento completo para gatos adultos.', 'gato', 'Bolsa 7,5 kg', 3150000],
-  ['p-gato-humedo-12', 'CC-GAT-HU-12', 'Alimento húmedo gato', 'Pouches de 85 g sabor surtido.', 'gato', 'Caja x 12 pouches', 980000],
-  ['p-piedras-4', 'CC-GAT-PI-4', 'Piedras sanitarias aglomerantes', 'Arena aglomerante sin perfume.', 'gato', 'Bolsa 4 kg', 640000],
-  ['p-snack-dental', 'CC-PER-SN-DE', 'Snack dental perro', 'Snacks para higiene dental.', 'perro', 'Paquete x 7', 520000],
-  ['p-correa', 'CC-ACC-CO', 'Correa reforzada', 'Correa de nylon 1,5 m con mosquetón.', 'perro', 'Unidad', 890000],
-  ['p-rascador', 'CC-ACC-RA', 'Rascador con poste de sisal', 'Rascador de 60 cm de altura.', 'gato', 'Unidad', 1750000],
-] as const;
 
 const WARRANTY =
-  'Garantía legal de 3 meses para bienes nuevos (art. 11, Ley 24.240) cuando corresponda. Productos perecederos: revisar al recibir.';
+  'Garantía legal de 3 meses para bienes nuevos (art. 11, Ley 24.240) cuando corresponda. Revisar el producto al recibirlo.';
 
 interface DemoMerchant {
   id: string; trade: string; lat: number; lng: number; radius: number; cps: string[];
@@ -128,9 +119,10 @@ export function seedDemo(ctx: Ctx, opts: { inventoryAgeHours?: number } = {}) {
     for (const [code, loc, lat, lng] of POSTAL_CODES) {
       run(db, 'INSERT OR IGNORE INTO postal_codes (code, locality, lat, lng) VALUES (?, ?, ?, ?)', code, loc, lat, lng);
     }
-    for (const [id, sku, name, desc, species, pres, price] of PRODUCTS) {
-      run(db, 'INSERT INTO products (id, sku, name, description, species, presentation, price_cents, warranty) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        id, sku, name, desc, species, pres, price, WARRANTY);
+    for (const p of CANCAT_PRODUCTS) {
+      run(db, `INSERT INTO products (id, sku, name, description, species, presentation, price_cents, warranty, category, image_url, source_url)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        p.id, p.sku, p.name, p.description, p.species, p.presentation, p.priceCents, WARRANTY, p.category, p.image, p.sourceUrl);
     }
     MERCHANTS.forEach((m, idx) => {
       const n = String(idx + 1).padStart(2, '0');
@@ -157,7 +149,7 @@ export function seedDemo(ctx: Ctx, opts: { inventoryAgeHours?: number } = {}) {
                  stock_failures, fulfilled, fulfilled_on_time, attributable_incidents, tickets, tickets_resolved_in_sla,
                  inventory_days, inventory_days_fresh) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         m.id, periodStart, nowIso, h.offers, h.acc, h.stockF, h.ful, h.onTime, h.inc, h.tk, h.tkSla, h.invDays, h.invFresh);
-      PRODUCTS.forEach(([pid], pi) => {
+      CANCAT_PRODUCTS.forEach(({ id: pid }, pi) => {
         // Inventario simulado: no todos los comercios tienen todo.
         const qty = (idx * 3 + pi * 5) % 9 === 4 ? 0 : 5 + ((idx * 7 + pi * 3) % 20);
         run(db, 'INSERT INTO merchant_inventory (merchant_id, product_id, quantity, offered, updated_at) VALUES (?, ?, ?, 1, ?)',

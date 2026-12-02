@@ -16,7 +16,7 @@ describe('web', () => {
     expect(home.text).toMatch(/Botón de arrepentimiento/);
     expect(home.text).toMatch(/DEMO/);
 
-    const add = await request(app).post('/carrito/agregar').type('form').send({ productId: 'p-perro-adulto-15', quantity: 1 });
+    const add = await request(app).post('/carrito/agregar').type('form').send({ productId: 'p-silica-lavanda-38', quantity: 1 });
     const cart = cookieFrom(add, 'cart')!;
     const co = await request(app).post('/checkout').set('Cookie', cart).type('form').send({
       deliveryMethod: 'envio', postalCode: 'B1623XYZ', streetAddress: 'Calle Falsa 123', fullName: 'Ana Prueba',
@@ -87,5 +87,21 @@ describe('web', () => {
     const app = createApp(ctx);
     const r = await request(app).post('/ayuda').type('form').send({ kind: 'consulta', fullName: '<script>x</script>', email: 'mal', message: '' });
     expect(r.text).not.toMatch(/<script>x<\/script>/);
+  });
+
+  it('el catálogo muestra productos de CanCat con foto y aclara que los precios son de referencia', async () => {
+    const ctx = setup();
+    const app = createApp(ctx);
+    const home = await request(app).get('/');
+    expect(home.text).toContain('Piedra Silica Lavanda 3,8 lts');
+    expect(home.text).toMatch(/<img class="product-img" src="data:image\/webp;base64,/);
+    expect(home.text).toMatch(/precios son de referencia/);
+    const rows = ctx.db.prepare("SELECT sku, image_url, source_url FROM products").all() as any[];
+    expect(rows.length).toBe(18);
+    for (const r of rows) {
+      expect(r.sku).toMatch(/^CANCAT-/);
+      expect(r.image_url).toMatch(/^data:image\/webp;base64,/);
+      expect(r.source_url).toMatch(/^https:\/\/www\.cancat\.com\.ar\/producto\//);
+    }
   });
 });

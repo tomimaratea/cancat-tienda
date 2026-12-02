@@ -16,6 +16,9 @@ export function openDb(path: string): DB {
 /** Crea las tablas que falten y la configuración inicial. */
 export function migrate(db: DB): DB {
   db.exec(readFileSync(join(here, 'schema.sql'), 'utf8'));
+  // Columnas agregadas después de la primera versión (bases ya creadas).
+  const cols = new Set((db.prepare('PRAGMA table_info(products)').all() as { name: string }[]).map((c) => c.name));
+  for (const c of ['category', 'image_url', 'source_url']) if (!cols.has(c)) db.exec(`ALTER TABLE products ADD COLUMN ${c} TEXT`);
   const hasConfig = db.prepare('SELECT COUNT(*) AS n FROM config_versions').get() as { n: number };
   if (hasConfig.n === 0) {
     db.prepare(

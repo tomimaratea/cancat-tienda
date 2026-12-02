@@ -20,7 +20,7 @@ DEMO_MODE=true PAYMENT_PROVIDER=demo ADMIN_TOKEN=elegí-uno npm start
 # http://localhost:3000            tienda
 # http://localhost:3000/comercio   portal de comercios (demo, sin contraseña)
 # http://localhost:3000/admin      administración (pide ADMIN_TOKEN)
-npm test                           # 37 tests
+npm test                           # 38 tests
 npm run build:demo                 # demo navegable en dist/demo/index.html
 npm run typecheck
 ```
@@ -39,6 +39,15 @@ npm run typecheck
 `npm run build:demo` genera `dist/demo/index.html`: la misma app (rutas, servicios y SQLite vía
 sql.js/WebAssembly) corriendo en el navegador, con dos paneles (cliente y CanCat/comercio), 30
 pedidos simulados de 14 días y el simulador en el tablero. El estado queda solo en ese navegador.
+
+## Catálogo
+
+Los 18 productos de la demo son de **CanCat**, relevados de su sitio oficial
+([cancat.com.ar](https://www.cancat.com.ar)): nombre, código, categoría y foto (miniatura embebida),
+en `src/db/catalog-cancat.ts`. Se venden por unidad al público (en el canal mayorista CanCat vende
+por caja). **Los precios son de referencia para la demo**: el sitio no publica precios sin ingresar
+como cliente mayorista. Hace falta la lista de precios sugeridos al público de CanCat para
+reemplazarlos. Si ya tenías una base local, borrá `data/cancat.sqlite` para recargar el catálogo.
 
 ## Zona piloto, cupones y logística
 

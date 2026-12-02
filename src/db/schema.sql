@@ -112,6 +112,9 @@ CREATE TABLE IF NOT EXISTS products (
   presentation  TEXT NOT NULL,
   price_cents   INTEGER NOT NULL,
   warranty      TEXT NOT NULL,
+  category      TEXT,
+  image_url     TEXT,
+  source_url    TEXT,
   active        INTEGER NOT NULL DEFAULT 1
 );
 

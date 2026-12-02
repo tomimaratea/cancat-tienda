@@ -72,7 +72,7 @@ describe('elegibilidad y orden', () => {
 
 describe('asignación en la base', () => {
   async function acceptAndPay(ctx: any) {
-    const { id } = await placeOrder(ctx, [['p-perro-adulto-15', 1]]);
+    const { id } = await placeOrder(ctx, [['p-silica-lavanda-38', 1]]);
     const a = pendingAttempt(ctx, id);
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
     await payAndConfirm(ctx, id, true);
@@ -88,7 +88,7 @@ describe('asignación en la base', () => {
 
   it('el comercio con más volumen mayorista pero peor desempeño no es el primero', async () => {
     const ctx = setup();
-    const { id } = await placeOrder(ctx, [['p-correa', 1]], (await import('./helpers.js')).buyer({ postalCode: '1667' }));
+    const { id } = await placeOrder(ctx, [['p-arnes-rojo-tg4', 1]], (await import('./helpers.js')).buyer({ postalCode: '1667' }));
     // Para CP 1667 cubren Garín (Oro, mucho volumen) y el suspendido. El suspendido no es elegible.
     const run1 = get<any>(ctx.db, 'SELECT * FROM assignment_runs WHERE order_id = ?', id);
     const evals = JSON.parse(run1.evaluation_json).candidatos;

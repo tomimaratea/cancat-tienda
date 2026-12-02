@@ -33,7 +33,7 @@ export const buyer = (over: Partial<CheckoutInput> = {}): CheckoutInput => ({
   ...over,
 });
 
-export async function placeOrder(ctx: Ctx, items: [string, number][] = [['p-perro-adulto-15', 2]], b = buyer()) {
+export async function placeOrder(ctx: Ctx, items: [string, number][] = [['p-silica-lavanda-38', 2]], b = buyer()) {
   const cart = ensureCart(ctx);
   for (const [p, q] of items) setCartItem(ctx, cart, p, q, true);
   return createOrderFromCart(ctx, cart, b);

@@ -97,8 +97,8 @@ describe('recorrido de compra', () => {
   it('pago rechazado: no confirma', async () => {
     const ctx = setup();
     // Ajusta el precio para que el total termine en 13 centavos (rechazo simulado).
-    run(ctx.db, "UPDATE products SET price_cents = 980013 WHERE id = 'p-gato-humedo-12'");
-    const { id } = await placeOrder(ctx, [['p-gato-humedo-12', 1]]);
+    run(ctx.db, "UPDATE products SET price_cents = 980013 WHERE id = 'p-bentonita-lavanda-4'");
+    const { id } = await placeOrder(ctx, [['p-bentonita-lavanda-4', 1]]);
     const a = pendingAttempt(ctx, id);
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
     run(ctx.db, 'UPDATE orders SET total_cents = 980013 WHERE id = ?', id);

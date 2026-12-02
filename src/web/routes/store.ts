@@ -21,13 +21,15 @@ export function storeRoutes(ctx: Ctx): Router {
     layout({ title, demo: ctx.demoMode, cartCount: cartCount(req), section: 'tienda', ...extra }, body);
 
   r.get('/', (req, res) => {
-    const products = all<any>(ctx.db, 'SELECT * FROM products WHERE active = 1 ORDER BY species, name');
+    const products = all<any>(ctx.db, 'SELECT * FROM products WHERE active = 1 ORDER BY category, name');
     res.send(page(req, 'Tienda', html`
-      <h1>Todo para tu perro y tu gato</h1>
+      <h1>Productos CanCat para tu perro y tu gato</h1>
       <p class="muted">Comprás en CanCat y te vende y entrega un comercio asociado cercano a tu domicilio. Antes de confirmar vas a ver quién es el vendedor, el precio final y el plazo de entrega.</p>
+      ${ctx.demoMode ? html`<p class="small notice">Productos, códigos y fotos tomados de cancat.com.ar. <strong>Los precios son de referencia para la demo</strong>: el sitio de CanCat no publica precios al público.</p>` : ''}
       <div class="grid">${products.map((p) => html`
-        <div class="card">
-          <div class="small muted">${p.species === 'perro' ? 'Perros' : 'Gatos'} · ${p.presentation}</div>
+        <div class="card product">
+          ${productImage(p)}
+          <div class="small muted">${p.category ?? speciesLabel(p.species)} · ${speciesLabel(p.species)} · ${p.presentation}</div>
           <h3><a href="/producto/${p.id}">${p.name}</a></h3>
           <div class="price">${money(p.price_cents)}</div>
           <form method="post" action="/carrito/agregar">
@@ -46,10 +48,13 @@ export function storeRoutes(ctx: Ctx): Router {
     res.send(page(req, p.name, html`
       <p><a href="/">← Catálogo</a></p>
       <div class="card">
+        ${productImage(p, true)}
         <h1>${p.name}</h1>
         <p>${p.description}</p>
         <table><tr><th>Presentación</th><td>${p.presentation}</td></tr>
         <tr><th>Código</th><td>${p.sku}</td></tr>
+        ${p.category ? html`<tr><th>Categoría</th><td>${p.category} · ${speciesLabel(p.species)}</td></tr>` : ''}
+        ${p.source_url ? html`<tr><th>Ficha del fabricante</th><td><a href="${p.source_url}" rel="noopener" target="_blank">cancat.com.ar</a></td></tr>` : ''}
         <tr><th>Precio</th><td class="price">${money(p.price_cents)} <span class="small muted">IVA incluido. El costo de envío se informa antes de pagar.</span></td></tr>
         <tr><th>Garantía</th><td>${p.warranty}</td></tr></table>
         <form method="post" action="/carrito/agregar"><input type="hidden" name="productId" value="${p.id}">
@@ -270,4 +275,15 @@ export function storeRoutes(ctx: Ctx): Router {
   }
 
   return r;
+}
+
+function speciesLabel(s: string): string {
+  return s === 'perro' ? 'Perros' : s === 'gato' ? 'Gatos' : 'Perros y gatos';
+}
+
+/** Solo se aceptan imágenes embebidas (data:image/...) o rutas https del fabricante. */
+function productImage(p: any, large = false): Raw {
+  const src = String(p.image_url ?? '');
+  if (!/^(data:image\/(webp|png|jpeg);base64,|https:\/\/)/.test(src)) return raw('');
+  return html`<img class="${large ? 'product-img large' : 'product-img'}" src="${src}" alt="${p.name}" loading="lazy">`;
 }
