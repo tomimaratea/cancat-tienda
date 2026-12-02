@@ -172,7 +172,7 @@ export function currentScore(ctx: Ctx, merchantId: string, active = getActiveCon
 
 export function recalculateAll(ctx: Ctx): ScoreSnapshot[] {
   const active = getActiveConfig(ctx);
-  return all<{ id: string }>(ctx.db, "SELECT id FROM merchants WHERE status != 'baja'").map((m) =>
+  return all<{ id: string }>(ctx.db, "SELECT id FROM merchants WHERE status != 'baja' AND is_operator = 0").map((m) =>
     recalculateScore(ctx, m.id, active),
   );
 }

@@ -151,6 +151,14 @@ export interface AssignmentConfig {
   newMerchantOfferEvery: number;
   /** Ofertas con resultado evaluable a partir de las cuales el comercio deja de ser nuevo. */
   newMerchantThresholdOffers: number;
+  /** Radio (km) alrededor del domicilio del pedido que define su zona para la regla de arranque. */
+  newMerchantZoneRadiusKm: number;
+  /**
+   * Respaldo de última instancia: si ningún comercio acepta el pedido en estos minutos (o se
+   * agotan antes), se ofrece a CanCat como vendedor directo. 0 lo desactiva.
+   * PENDIENTE de validación legal y fiscal: cambia quién vende y factura.
+   */
+  cancatFallbackMinutes: number;
 }
 
 export const DEFAULT_ASSIGNMENT_CONFIG: AssignmentConfig = {
@@ -180,6 +188,8 @@ export const DEFAULT_ASSIGNMENT_CONFIG: AssignmentConfig = {
   reservationMinutes: 30,
   newMerchantOfferEvery: 10,
   newMerchantThresholdOffers: 10,
+  newMerchantZoneRadiusKm: 5,
+  cancatFallbackMinutes: 20,
 };
 
 /**

@@ -6,6 +6,7 @@ import { addMinutes, logEvent, money, queueEmailOnce, transition } from './core.
 import { ActiveConfig, currentScore, getConfigVersion } from './scores.js';
 import { IssueError, resolveReason } from './issues.js';
 import { decideOnboarding, OnboardingDecision } from './onboarding.js';
+import { fallbackMinutes } from './onboarding.js';
 
 const OPEN_ASSIGNED = [ORDER_STATUS.ACEPTADO_POR_COMERCIO, ORDER_STATUS.CONFIRMADO, ORDER_STATUS.DEMO_COMPLETADA, ORDER_STATUS.LISTO_PARA_RETIRO];
 
@@ -33,13 +34,14 @@ export function availableStock(ctx: Ctx, merchantId: string, productId: string, 
 }
 
 /** Evalúa a todos los comercios para un pedido. No modifica nada salvo snapshots de puntaje. */
-export function evaluateMerchantsForOrder(ctx: Ctx, orderId: string, active = orderConfig(ctx, orderId)): Evaluation[] {
+export function evaluateMerchantsForOrder(ctx: Ctx, orderId: string, active = orderConfig(ctx, orderId), opts: { operator?: boolean } = {}): Evaluation[] {
   const db = ctx.db;
   const now = ctx.clock.now();
   const order = get<any>(db, 'SELECT * FROM orders WHERE id = ?', orderId)!;
   const items = all<any>(db, 'SELECT product_id, quantity FROM order_items WHERE order_id = ?', orderId);
   const pc = get<any>(db, 'SELECT * FROM postal_codes WHERE code = ?', order.postal_code);
-  const merchants = all<any>(db, "SELECT * FROM merchants WHERE status != 'baja' ORDER BY id");
+  // CanCat como vendedor directo no compite: solo entra como respaldo de última instancia.
+  const merchants = all<any>(db, `SELECT * FROM merchants WHERE status != 'baja' AND is_operator = ${opts.operator ? 1 : 0} ORDER BY id`);
   const dayAgo = new Date(now.getTime() - 86400_000).toISOString();
   const rotSince = new Date(now.getTime() - active.cfg.rotationWindowDays * 86400_000).toISOString();
 
@@ -124,17 +126,25 @@ export async function offerNext(ctx: Ctx, orderId: string): Promise<OfferResult>
     // si a este pedido le toca el turno, el comercio nuevo elegido va primero y el resto sigue igual.
     const arranque: OnboardingDecision | null = attempts === 0 ? decideOnboarding(ctx, order, evals, active.cfg) : null;
     const onboardingPick = arranque?.elegido ? ranked.find((e) => e.merchantId === arranque.elegido) : undefined;
-    const chosen = attempts < active.cfg.maxAttempts ? onboardingPick ?? ranked[0] : undefined;
-    const offerReason = onboardingPick && chosen === onboardingPick ? 'arranque' : 'ranking';
+    const chosen = attempts < active.cfg.maxAttempts && !forceFallback.has(orderId) ? onboardingPick ?? ranked[0] : undefined;
+    let offerReason = onboardingPick && chosen === onboardingPick ? 'arranque' : 'ranking';
+    // Última instancia: sin comercios disponibles, se ofrece a CanCat como vendedor directo.
+    let fallback: Evaluation | undefined;
+    if (!chosen && fallbackMinutes(active.cfg) > 0
+      && !get(ctx.db, "SELECT 1 FROM assignment_attempts a JOIN merchants m ON m.id = a.merchant_id WHERE a.order_id = ? AND m.is_operator = 1", orderId)) {
+      fallback = evaluateMerchantsForOrder(ctx, orderId, active, { operator: true }).find((e) => e.eligible);
+      if (fallback) offerReason = 'respaldo_cancat';
+    }
     const runRes = run(
       ctx.db,
       'INSERT INTO assignment_runs (order_id, run_at, config_version_id, evaluation_json, selected_merchant_id) VALUES (?, ?, ?, ?, ?)',
       orderId, now.toISOString(), active.id,
-      JSON.stringify({ intentos_previos: attempts, max_intentos: active.cfg.maxAttempts, candidatos: evals, arranque, motivo_oferta: offerReason }),
-      chosen?.merchantId ?? null,
+      JSON.stringify({ intentos_previos: attempts, max_intentos: active.cfg.maxAttempts, candidatos: evals, arranque, motivo_oferta: offerReason, respaldo_cancat: fallback ?? null }),
+      (chosen ?? fallback)?.merchantId ?? null,
     );
+    const pick = chosen ?? fallback;
 
-    if (!chosen) {
+    if (!pick) {
       cancelWithoutMerchant(ctx, orderId);
       return { kind: 'no_merchant' };
     }
@@ -142,12 +152,12 @@ export async function offerNext(ctx: Ctx, orderId: string): Promise<OfferResult>
       ctx.db,
       `INSERT INTO assignment_attempts (order_id, merchant_id, run_id, attempt_number, score_snapshot_id, offered_at, deadline_at, outcome, offer_reason)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'pendiente', ?)`,
-      orderId, chosen.merchantId, Number(runRes.lastInsertRowid), attempts + 1, chosen.scoreSnapshotId,
+      orderId, pick.merchantId, Number(runRes.lastInsertRowid), attempts + 1, pick.scoreSnapshotId,
       now.toISOString(), addMinutes(now, active.cfg.offerTimeoutMinutes).toISOString(), offerReason,
     );
     // Evento interno: el cliente no ve intentos individuales ni recibe correos por ellos.
-    logEvent(ctx, orderId, 'oferta_a_comercio', 'sistema', { merchant_id: chosen.merchantId, intento: attempts + 1, motivo: offerReason });
-    return { kind: 'offered', attemptId: Number(a.lastInsertRowid), merchantId: chosen.merchantId };
+    logEvent(ctx, orderId, fallback ? 'respaldo_cancat' : 'oferta_a_comercio', 'sistema', { merchant_id: pick.merchantId, intento: attempts + 1, motivo: offerReason });
+    return { kind: 'offered', attemptId: Number(a.lastInsertRowid), merchantId: pick.merchantId };
   });
   if (result.kind === 'no_merchant') await notifyNoMerchant(ctx, orderId);
   return result;
@@ -266,6 +276,14 @@ export async function respondToOffer(
   return outcome;
 }
 
+/** Ofrece el pedido a CanCat como vendedor directo; si CanCat tampoco puede, se cancela sin comercio. */
+async function offerFallback(ctx: Ctx, orderId: string) {
+  // Se fuerza el fin de los intentos con comercios: offerNext solo puede elegir el respaldo.
+  forceFallback.add(orderId);
+  try { await offerNext(ctx, orderId); } finally { forceFallback.delete(orderId); }
+}
+const forceFallback = new Set<string>();
+
 export function releaseReservations(ctx: Ctx, orderId: string) {
   run(ctx.db, "UPDATE stock_reservations SET status = 'liberada' WHERE order_id = ? AND status = 'activa'", orderId);
 }
@@ -277,6 +295,20 @@ export function releaseReservations(ctx: Ctx, orderId: string) {
  */
 export async function processTimeouts(ctx: Ctx): Promise<{ expiredOffers: number; expiredReservations: number; shipmentsAdvanced: number }> {
   const nowIso = ctx.clock.now().toISOString();
+  // Respaldo de última instancia: pasado el plazo sin que ningún comercio acepte, deja de
+  // ofrecerse a comercios y pasa a CanCat. La oferta en curso se anula sin cargo al comercio.
+  const fbOrders = all<any>(ctx.db, `SELECT o.id, o.config_version_id, MIN(a.offered_at) first_offer FROM orders o
+      JOIN assignment_attempts a ON a.order_id = o.id
+     WHERE o.status = ? GROUP BY o.id`, ORDER_STATUS.BUSCANDO_COMERCIO);
+  for (const o of fbOrders) {
+    const mins = fallbackMinutes(getConfigVersion(ctx, o.config_version_id).cfg);
+    if (!mins || Date.parse(nowIso) - Date.parse(o.first_offer) < mins * 60_000) continue;
+    if (get(ctx.db, 'SELECT 1 FROM assignment_attempts a JOIN merchants m ON m.id = a.merchant_id WHERE a.order_id = ? AND m.is_operator = 1', o.id)) continue;
+    run(ctx.db, `UPDATE assignment_attempts SET outcome = 'anulado', responsible = 'cancat', responded_at = ?,
+        reason = 'Pasó el plazo de respaldo: el pedido pasa a CanCat (no cuenta para el comercio)' WHERE order_id = ? AND outcome = 'pendiente'`, nowIso, o.id);
+    await offerFallback(ctx, o.id);
+  }
+
   const expired = all<any>(
     ctx.db, "SELECT id, order_id, merchant_id FROM assignment_attempts WHERE outcome = 'pendiente' AND deadline_at < ?", nowIso,
   );

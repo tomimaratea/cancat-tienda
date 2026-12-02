@@ -433,8 +433,3 @@ CREATE TABLE IF NOT EXISTS order_issues (
 );
 CREATE INDEX IF NOT EXISTS idx_issues_merchant ON order_issues(merchant_id, created_at);
 
--- Regla de arranque: pedidos contados por zona para ofrecer 1 de cada N a un comercio nuevo.
-CREATE TABLE IF NOT EXISTS zone_order_counters (
-  zone    TEXT PRIMARY KEY,
-  orders  INTEGER NOT NULL DEFAULT 0
-);

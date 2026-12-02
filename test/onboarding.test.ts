@@ -138,4 +138,83 @@ describe('regla de arranque para comercios nuevos', () => {
     const detail = await request(app).get(`/admin/pedidos/${ids[9]}`);
     expect(detail.text).toContain('Arranque: comercio nuevo');
   });
+
+  it('la zona es un radio alrededor del domicilio: pedidos de CP cercanos cuentan juntos', async () => {
+    const ctx = setup();
+    expect(getActiveConfig(ctx).cfg.newMerchantZoneRadiusKm).toBe(5);
+    // Maschwitz (1623) y Garín (1619) están a menos de 5 km; Benavídez cubre ambos.
+    const a = await orders(ctx, 5, '1623');
+    const b = await orders(ctx, 5, '1619');
+    expect(a.concat(b).map((id) => firstAttempt(ctx, id).offer_reason).filter((r) => r === 'arranque')).toHaveLength(1);
+    expect(firstAttempt(ctx, b[4]).offer_reason).toBe('arranque');
+    // Con un radio de 1 km cada CP lleva su propia cuenta.
+    const ctx2 = setup();
+    saveConfig(ctx2, { ...getActiveConfig(ctx2).cfg, newMerchantZoneRadiusKm: 1 }, 'test', 'radio chico');
+    const c = (await orders(ctx2, 5, '1623')).concat(await orders(ctx2, 5, '1619'));
+    expect(c.every((id) => firstAttempt(ctx2, id).offer_reason === 'ranking')).toBe(true);
+  });
 });
+
+describe('respaldo de última instancia: CanCat vende directo', () => {
+  const CANCAT = 'm-cancat';
+  it('CanCat no compite en el ranking ni en la regla de arranque', async () => {
+    const ctx = setup();
+    const ids = await orders(ctx, 20);
+    expect(get<any>(ctx.db, 'SELECT COUNT(*) n FROM assignment_attempts WHERE merchant_id = ?', CANCAT).n).toBe(0);
+    const evals = JSON.parse(get<any>(ctx.db, 'SELECT evaluation_json FROM assignment_runs WHERE order_id = ?', ids[0]).evaluation_json).candidatos;
+    expect(evals.map((e: any) => e.merchantId)).not.toContain(CANCAT);
+  });
+
+  it('si se agotan los comercios antes del plazo, el pedido pasa a CanCat en vez de cancelarse', async () => {
+    const ctx = setup();
+    run(ctx.db, "UPDATE merchant_inventory SET quantity = 0 WHERE merchant_id != ? AND product_id = 'p-silica-lavanda-38'", CANCAT);
+    const [id] = await orders(ctx, 1);
+    const a = firstAttempt(ctx, id);
+    expect(a.merchant_id).toBe(CANCAT);
+    expect(a.offer_reason).toBe('respaldo_cancat');
+    const { respondToOffer } = await import('../src/services/assignment.js');
+    await respondToOffer(ctx, a.id, CANCAT, 'aceptar');
+    const o = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ?', id);
+    expect(o.status).toBe('aceptado_por_comercio');
+    expect(o.assigned_merchant_id).toBe(CANCAT);
+    // Los datos legales de CanCat siguen pendientes: no se inventan.
+    expect(get<any>(ctx.db, 'SELECT legal_name FROM merchants WHERE id = ?', CANCAT).legal_name).toMatch(/PENDIENTE/);
+  });
+
+  it('a los 20 minutos sin aceptación pasa a CanCat, y la oferta en curso no cuenta contra el comercio', async () => {
+    const ctx = setup();
+    const { processTimeouts } = await import('../src/services/assignment.js');
+    const [id] = await orders(ctx, 1);
+    const first = firstAttempt(ctx, id);
+    const before = evaluableOffers(ctx, first.merchant_id).total;
+    ctx.clock.advanceMinutes(16);
+    await processTimeouts(ctx); // vence la primera oferta y se ofrece a otro comercio
+    const second = get<any>(ctx.db, "SELECT * FROM assignment_attempts WHERE order_id = ? AND outcome = 'pendiente'", id);
+    expect(second.merchant_id).not.toBe(CANCAT);
+    ctx.clock.advanceMinutes(5);
+    await processTimeouts(ctx);
+    const annulled = get<any>(ctx.db, 'SELECT * FROM assignment_attempts WHERE id = ?', second.id);
+    expect(annulled).toMatchObject({ outcome: 'anulado', responsible: 'cancat' });
+    const pending = get<any>(ctx.db, "SELECT * FROM assignment_attempts WHERE order_id = ? AND outcome = 'pendiente'", id);
+    expect(pending).toMatchObject({ merchant_id: CANCAT, offer_reason: 'respaldo_cancat' });
+    expect(evaluableOffers(ctx, second.merchant_id).total).toBe(0 + evaluableOffers(ctx, second.merchant_id).history);
+    expect(evaluableOffers(ctx, first.merchant_id).total).toBe(before + 1); // su vencimiento sí cuenta
+    expect(get<any>(ctx.db, "SELECT 1 x FROM order_events WHERE order_id = ? AND type = 'respaldo_cancat'", id)).toBeTruthy();
+  });
+
+  it('con el respaldo desactivado (0), sin comercios el pedido se cancela como antes', async () => {
+    const ctx = setup();
+    saveConfig(ctx, { ...getActiveConfig(ctx).cfg, cancatFallbackMinutes: 0 }, 'test', 'sin respaldo');
+    run(ctx.db, "UPDATE merchant_inventory SET quantity = 0 WHERE merchant_id != ? AND product_id = 'p-silica-lavanda-38'", CANCAT);
+    const [id] = await orders(ctx, 1);
+    expect(get<any>(ctx.db, 'SELECT status, cancel_reason FROM orders WHERE id = ?', id)).toMatchObject({ status: 'cancelado', cancel_reason: 'sin_comercio_disponible' });
+  });
+
+  it('si CanCat tampoco tiene stock, se cancela sin comercio', async () => {
+    const ctx = setup();
+    run(ctx.db, "UPDATE merchant_inventory SET quantity = 0 WHERE product_id = 'p-silica-lavanda-38'");
+    const [id] = await orders(ctx, 1);
+    expect(get<any>(ctx.db, 'SELECT status FROM orders WHERE id = ?', id).status).toBe('cancelado');
+  });
+});
+

@@ -11,7 +11,7 @@ import { resolveTicket } from '../../services/customer-care.js';
 import { IssueError, kindLabel, listReasons, reclassify, registerIssue, responsibleLabel, saveReason } from '../../services/issues.js';
 import { activeOpsFilters, DELIVERY_STATES, filterOrders, FILTER_KEYS, listIssueEvents, OpsFilters, parseOpsFilters, summarizeEvents, toQuery } from '../../services/ops-filters.js';
 import { explainScore } from '../../domain/scoring.js';
-import { OFFER_REASON, onboardingConfig, onboardingSummary } from '../../services/onboarding.js';
+import { fallbackMinutes, OFFER_REASON, onboardingConfig, onboardingSummary } from '../../services/onboarding.js';
 import { DeliveryError, registerVerifiedDelivery, VERIFICATION_LABEL } from '../../services/delivery.js';
 import { getActiveConfig, recalculateAll, saveConfig } from '../../services/scores.js';
 import { dashboard, reasonLabel, referenceBusinesses } from '../../services/dashboard.js';
@@ -440,12 +440,19 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
       all<any>(ctx.db, 'SELECT s.* FROM merchant_score_snapshots s WHERE s.id IN (SELECT MAX(id) FROM merchant_score_snapshots GROUP BY merchant_id)').map((s) => [s.merchant_id, s]),
     );
     res.send(page('Comercios', html`<h1>Comercios asociados</h1>
-      <p class="small muted">Regla de arranque: ${ob0.every ? `1 de cada ${ob0.every} pedidos de cada zona se ofrece primero a un comercio nuevo elegible (con stock confirmado, cobertura y plazo); si hay varios, rotan.` : 'desactivada.'} Un comercio deja de ser nuevo al llegar a ${ob0.threshold} ofertas con resultado evaluable (entregas y rechazos, vencimientos o cancelaciones atribuibles al local).</p>
+      <p class="small muted">Respaldo de última instancia: ${fallbackMinutes(cfgNow) ? `si ningún comercio acepta en ${fallbackMinutes(cfgNow)} minutos (o se agotan antes), el pedido pasa a CanCat como vendedor directo.` : 'desactivado.'} <strong>Pendiente de validación legal y fiscal.</strong></p>
+      <p class="small muted">Regla de arranque: ${ob0.every ? `1 de cada ${ob0.every} pedidos de cada zona (${ob0.radiusKm} km alrededor del domicilio) se ofrece primero a un comercio nuevo elegible (con stock confirmado, cobertura y plazo); si hay varios, rotan.` : 'desactivada.'} Un comercio deja de ser nuevo al llegar a ${ob0.threshold} ofertas con resultado evaluable (entregas y rechazos, vencimientos o cancelaciones atribuibles al local).</p>
       <form method="post" action="/admin/comercios/recalcular"><button class="secondary">Recalcular puntajes</button></form>
       <div class="tablewrap"><table><thead><tr><th>Comercio</th><th>Datos legales</th><th>Estado</th><th>Cobertura</th><th>Puntaje</th><th>Oportunidades</th><th>Programa (no afecta asignación)</th></tr></thead><tbody>
       ${ms.map((m) => {
         const s = snaps.get(m.id);
         const ob = onboardingSummary(ctx, m.id, cfgNow);
+        if (m.is_operator) {
+          const n = get<{ n: number }>(ctx.db, "SELECT COUNT(*) n FROM assignment_attempts WHERE merchant_id = ?", m.id)!.n;
+          return html`<tr><td><a href="/admin/comercios/${m.id}">${m.trade_name}</a> <span class="badge">última instancia</span></td>
+            <td class="small" colspan="3">No compite en el ranking. Recibe el pedido solo si ningún comercio lo aceptó en ${fallbackMinutes(cfgNow) || '-'} minutos o si se agotaron antes. Datos legales: ${m.legal_name}.</td>
+            <td>-</td><td class="small">${n} pedidos de respaldo</td><td>-</td></tr>`;
+        }
         const cps = all<any>(ctx.db, 'SELECT postal_code FROM merchant_coverage WHERE merchant_id = ?', m.id).map((c) => c.postal_code).join(', ');
         return html`<tr><td><a href="/admin/comercios/${m.id}">${m.trade_name}</a>${m.is_demo ? html` <span class="badge sim">ficticio</span>` : ''}</td>
           <td class="small">${m.legal_name}<br>${m.cuit} · ${m.iva_condition}<br>${m.legal_address}</td>
@@ -540,7 +547,7 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
       </tbody></table></div><p class="small"><a href="/admin/incidencias?comercio=${m.id}">Ver y filtrar todas en Incidencias</a></p>` : html`<p class="muted">Sin faltas registradas en la ventana.</p>`}
       <h2>Historial de asignaciones</h2>
       ${attempts.length ? html`<div class="tablewrap"><table><thead><tr><th>Ofrecido</th><th>Pedido</th><th>Intento</th><th>Por qué se le ofreció</th><th>Orden en la corrida</th><th>Puntaje al ofrecer</th><th>Resultado</th><th>Motivo</th><th>Responsable</th></tr></thead><tbody>
-        ${attempts.map((a) => html`<tr><td class="small">${fmtDate(a.offered_at)}</td><td><a href="/admin/pedidos/${a.order_id}">${a.public_code}</a></td><td>${a.attempt_number}</td><td class="small">${a.offer_reason === 'arranque' ? 'Arranque (comercio nuevo)' : 'Ranking general'}</td><td>${rankOf(a)}</td><td>${a.snap_score ?? '-'}</td>
+        ${attempts.map((a) => html`<tr><td class="small">${fmtDate(a.offered_at)}</td><td><a href="/admin/pedidos/${a.order_id}">${a.public_code}</a></td><td>${a.attempt_number}</td><td class="small">${a.offer_reason === 'arranque' ? 'Arranque (comercio nuevo)' : a.offer_reason === 'respaldo_cancat' ? 'Respaldo: CanCat vende directo' : 'Ranking general'}</td><td>${rankOf(a)}</td><td>${a.snap_score ?? '-'}</td>
           <td>${a.outcome}</td><td class="small">${reasonLabel(ctx, a.reason_code)}</td><td>${a.outcome === 'aceptado' || a.outcome === 'pendiente' ? '-' : respBadge(a.responsible ?? 'comercio')}</td></tr>`)}
       </tbody></table></div>` : html`<p class="muted">Todavía no recibió ofertas.</p>`}
       <h2>Historial de puntajes</h2><div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Puntaje</th><th>Config</th></tr></thead><tbody>${snaps.slice(0, 15).map((x) => html`<tr><td class="small">${fmtDate(x.computed_at)}</td><td>${x.score}</td><td>v${x.config_version_id}</td></tr>`)}</tbody></table></div>

@@ -30,7 +30,7 @@ export function merchantRoutes(ctx: Ctx): Router {
   });
 
   r.get('/', (_req, res) => {
-    const ms = all<any>(ctx.db, 'SELECT id, trade_name, status FROM merchants ORDER BY trade_name');
+    const ms = all<any>(ctx.db, 'SELECT id, trade_name, status FROM merchants ORDER BY is_operator, trade_name');
     res.send(page('Portal de comercios', html`<h1>Portal de comercios</h1>
       <p class="notice small"><strong>Demo:</strong> se entra sin contraseña eligiendo un comercio ficticio. Para operar falta la autenticación real de cada comercio.</p>
       <ul class="grid" style="list-style:none;padding:0">${ms.map((m) => {

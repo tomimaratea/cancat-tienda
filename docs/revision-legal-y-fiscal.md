@@ -19,6 +19,12 @@
 - **Reclamos.** CanCat recibe y deriva reclamos. Hay que definir plazos de respuesta, quién
   responde ante el consumidor y cómo se coordina con el comercio.
 
+- **CanCat como vendedor directo (respaldo de última instancia).** Por decisión de negocio, si
+  ningún comercio toma el pedido en 20 minutos (configurable), lo vende CanCat. Eso cambia el
+  modelo: en esos pedidos CanCat es proveedor directo frente al consumidor (garantía,
+  arrepentimiento, información previa, defensa del consumidor) y responsable de la entrega.
+  Validar cómo se informa al comprador y si los términos cubren los dos casos.
+
 ### Contrato entre CanCat y los comercios asociados
 - Obligación de aceptar o rechazar dentro del plazo (hoy 15 min, configurable), confirmar
   stock y mantener el inventario actualizado.
@@ -118,6 +124,9 @@
   considerar que CanCat vendió o que actúa como intermediario. Eso cambia el IVA, Ingresos
   Brutos y la facturación. Conviene evaluar un procesador con **pago dividido (split)** o
   cobro directo del comercio.
+- **Ventas directas de CanCat (respaldo).** En esos pedidos CanCat factura al consumidor con su
+  CUIT: definir tipo de comprobante, IVA e Ingresos Brutos de la venta minorista, y cómo convive
+  con su operación mayorista y con el cobro de los pedidos de comercios.
 - **Ingresos de CanCat:** comisión, fee por pedido, margen mayorista u otro. Definir cómo se
   facturan a los comercios.
 - **Facturación al consumidor:** tipo de comprobante según la condición del comercio,
@@ -142,6 +151,7 @@
 | Factura | El comercio informa el comprobante a mano, sin verificación | Verificación del comprobante o integración |
 | Correo | Cola local sin envío | Proveedor transaccional y dominio |
 | Correo del comprador | Queda en CanCat; el comercio no lo ve | Validación de abogado y contador del circuito de factura y atención; cualquier excepción, explícita, informada y limitada |
+| CanCat como vendedor directo (respaldo) | Configurable, hoy a los 20 min; datos legales y depósito `PENDIENTE` | Validación legal y fiscal; datos de facturación, depósito e inventario reales |
 | Datos legales de CanCat | `PENDIENTE` en `src/config/defaults.ts` | Razón social, CUIT, domicilio, casilla y horario de atención |
 | Autenticación de comercios | Solo demo, sin contraseña | Usuarios por comercio |
 | Política de cambios comerciales | `PENDIENTE` | Definición comercial |

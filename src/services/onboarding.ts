@@ -1,12 +1,12 @@
 import { Ctx } from '../context.js';
-import { all, get, run } from '../db/index.js';
+import { all, get } from '../db/index.js';
 import { AssignmentConfig, DEFAULT_ASSIGNMENT_CONFIG } from '../config/defaults.js';
-import { Evaluation } from '../domain/ranking.js';
+import { Evaluation, haversineKm } from '../domain/ranking.js';
 
 /**
  * Regla de arranque para comercios nuevos.
  *
- * Por zona, 1 de cada `newMerchantOfferEvery` pedidos se ofrece primero a un comercio nuevo
+ * Por zona (radio configurable alrededor del domicilio del pedido), 1 de cada `newMerchantOfferEvery` pedidos se ofrece primero a un comercio nuevo
  * elegible (stock confirmado y actualizado, cobertura, modalidad, logística, capacidad y puntaje
  * mínimo: los mismos controles que el ranking general). Si hay varios, rotan. Si ninguno puede,
  * el pedido sigue con el ranking general en la misma corrida, sin esperar.
@@ -20,6 +20,7 @@ import { Evaluation } from '../domain/ranking.js';
 export const OFFER_REASON = {
   ranking: 'Ranking general (puntaje y rotación)',
   arranque: 'Arranque: comercio nuevo (1 de cada N pedidos de la zona)',
+  respaldo_cancat: 'Respaldo de última instancia: CanCat vende directo',
 } as const;
 export type OfferReason = keyof typeof OFFER_REASON;
 
@@ -27,7 +28,13 @@ export function onboardingConfig(cfg: Partial<AssignmentConfig>) {
   return {
     every: cfg.newMerchantOfferEvery ?? DEFAULT_ASSIGNMENT_CONFIG.newMerchantOfferEvery,
     threshold: cfg.newMerchantThresholdOffers ?? DEFAULT_ASSIGNMENT_CONFIG.newMerchantThresholdOffers,
+    radiusKm: cfg.newMerchantZoneRadiusKm ?? DEFAULT_ASSIGNMENT_CONFIG.newMerchantZoneRadiusKm,
   };
+}
+
+/** Minutos sin que un comercio acepte antes de pasar el pedido a CanCat (0: desactivado). */
+export function fallbackMinutes(cfg: Partial<AssignmentConfig>) {
+  return cfg.cancatFallbackMinutes ?? DEFAULT_ASSIGNMENT_CONFIG.cancatFallbackMinutes;
 }
 
 export interface EvaluableOffers {
@@ -66,9 +73,19 @@ export function isNewMerchant(ctx: Ctx, merchantId: string, cfg: Partial<Assignm
   return evaluableOffers(ctx, merchantId).total < onboardingConfig(cfg).threshold;
 }
 
-/** Zona del pedido: la localidad de su código postal (o el código postal si no está cargado). */
-export function zoneOf(ctx: Ctx, postalCode: string) {
-  return get<{ locality: string }>(ctx.db, 'SELECT locality FROM postal_codes WHERE code = ?', postalCode)?.locality ?? `CP ${postalCode}`;
+/**
+ * Pedidos de la zona: los que ya pasaron por asignación (su primera corrida) con domicilio a
+ * menos de `radiusKm` del domicilio de este pedido, más este. Se usa el centroide del código postal.
+ */
+export function ordersInZone(ctx: Ctx, order: { id: string; postal_code: string }, radiusKm: number) {
+  const here = get<{ lat: number; lng: number }>(ctx.db, 'SELECT lat, lng FROM postal_codes WHERE code = ?', order.postal_code);
+  const prev = all<{ lat: number | null; lng: number | null; postal_code: string }>(ctx.db,
+    `SELECT DISTINCT o.id, o.postal_code, p.lat, p.lng FROM orders o JOIN assignment_runs r ON r.order_id = o.id
+       LEFT JOIN postal_codes p ON p.code = o.postal_code WHERE o.id != ?`, order.id);
+  const near = prev.filter((o) => here && o.lat !== null && o.lng !== null
+    ? haversineKm(here, { lat: o.lat, lng: o.lng! }) <= radiusKm
+    : o.postal_code === order.postal_code);
+  return near.length + 1;
 }
 
 /** Ofertas de arranque recibidas (para rotar entre nuevos y para el panel). */
@@ -92,11 +109,9 @@ export interface OnboardingDecision {
  * toca el turno de arranque, elige al comercio nuevo elegible que menos ofertas de arranque recibió.
  */
 export function decideOnboarding(ctx: Ctx, order: { id: string; postal_code: string }, evals: Evaluation[], cfg: Partial<AssignmentConfig>): OnboardingDecision {
-  const { every } = onboardingConfig(cfg);
-  const zona = zoneOf(ctx, order.postal_code);
-  run(ctx.db, `INSERT INTO zone_order_counters (zone, orders) VALUES (?, 1)
-    ON CONFLICT(zone) DO UPDATE SET orders = orders + 1`, zona);
-  const n = get<{ orders: number }>(ctx.db, 'SELECT orders FROM zone_order_counters WHERE zone = ?', zona)!.orders;
+  const { every, radiusKm } = onboardingConfig(cfg);
+  const zona = `${radiusKm} km alrededor del CP ${order.postal_code}`;
+  const n = ordersInZone(ctx, order, radiusKm);
   const turno = every > 0 && n % every === 0;
   const base = { zona, pedidoDeLaZona: n, cadaN: every, turno };
   if (!turno) return { ...base, nuevosElegibles: [], elegido: null, motivo: every > 0 ? `No le toca: pedido ${n} de la zona` : 'Regla de arranque desactivada' };

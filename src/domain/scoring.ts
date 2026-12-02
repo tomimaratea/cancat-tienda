@@ -147,6 +147,10 @@ export function validateConfig(cfg: AssignmentConfig): string[] {
   if (every !== undefined && !(Number.isInteger(every) && every >= 0)) errs.push('newMerchantOfferEvery debe ser un entero mayor o igual a 0 (0 la desactiva).');
   const thr = cfg.newMerchantThresholdOffers;
   if (thr !== undefined && !(Number.isInteger(thr) && thr >= 1)) errs.push('newMerchantThresholdOffers debe ser un entero mayor o igual a 1.');
+  const rad = cfg.newMerchantZoneRadiusKm;
+  if (rad !== undefined && !(typeof rad === 'number' && rad > 0)) errs.push('newMerchantZoneRadiusKm debe ser mayor que 0.');
+  const fb = cfg.cancatFallbackMinutes;
+  if (fb !== undefined && !(typeof fb === 'number' && fb >= 0)) errs.push('cancatFallbackMinutes debe ser mayor o igual a 0 (0 lo desactiva).');
   return errs;
 }
 

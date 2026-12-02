@@ -24,7 +24,7 @@ describe('recorrido de compra', () => {
     await respondToOffer(ctx, first.id, first.merchant_id, 'sin_stock', 'sin unidades');
     const second = pendingAttempt(ctx, id);
     expect(second.merchant_id).not.toBe(first.merchant_id);
-    ctx.clock.advanceMinutes(20); // vence la segunda oferta
+    ctx.clock.advanceMinutes(16); // vence la segunda oferta (antes del respaldo de 20 min)
     await processTimeouts(ctx);
     const third = pendingAttempt(ctx, id);
     expect(third).toBeTruthy();

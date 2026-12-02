@@ -18,7 +18,7 @@ import { createApp } from '../web/app.js';
 import { CSS } from '../web/html.js';
 import { CANCAT_LOGO_SVG } from '../web/brand-logo.js';
 
-const STORE_KEY = 'cancat-demo-v5'; // v5: motivos estructurados y responsables de faltas
+const STORE_KEY = 'cancat-demo-v6'; // v6: CanCat como respaldo de última instancia
 let ctx: Ctx & { clock: DemoClock };
 let app: RouterImpl;
 

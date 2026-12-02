@@ -6,6 +6,7 @@
 import { Ctx } from '../context.js';
 import { get, run, tx } from './index.js';
 import { CANCAT_PRODUCTS } from './catalog-cancat.js';
+import { STORE_CONFIG } from '../config/defaults.js';
 
 /** Zona piloto: radio de 15 km desde El Cantón (Escobar). Centroides aproximados. */
 export const PILOT_CENTER = { name: 'El Cantón (Escobar)', lat: -34.3397, lng: -58.7435, radiusKm: 15 };
@@ -156,6 +157,20 @@ export function seedDemo(ctx: Ctx, opts: { inventoryAgeHours?: number } = {}) {
           m.id, pid, qty, invAt);
       });
     });
+    // CanCat como vendedor directo: respaldo de última instancia (no compite en el ranking).
+    // Datos legales PENDIENTES; despacho desde el centro de la zona piloto y stock simulados (demo).
+    run(db, `INSERT INTO merchants (id, is_demo, is_operator, trade_name, legal_name, cuit, iva_condition, legal_address, contact_email, contact_phone,
+         status, lat, lng, coverage_radius_km, offers_delivery, offers_pickup, pickup_address, shipping_cost_cents,
+         delivery_days_min, delivery_days_max, pickup_ready_hours, daily_capacity, wholesale_tier, wholesale_volume_12m_cents,
+         delivery_mode, opening_hours, locality, created_at, updated_at)
+       VALUES ('m-cancat', 1, 1, 'CanCat (venta directa)', ?, ?, 'PENDIENTE', ?, ?, 'PENDIENTE', 'activo', ?, ?, ?, 1, 0, NULL, 0,
+         2, 3, 0, 50, NULL, 0, 'tercerizada', 'PENDIENTE', 'El Cantón (demo)', ?, ?)`,
+      STORE_CONFIG.operator.legalName, STORE_CONFIG.operator.cuit, STORE_CONFIG.operator.address, STORE_CONFIG.support.email,
+      PILOT_CENTER.lat, PILOT_CENTER.lng, PILOT_CENTER.radiusKm, nowIso, nowIso);
+    for (const [code] of POSTAL_CODES) run(db, 'INSERT INTO merchant_coverage (merchant_id, postal_code) VALUES (?, ?)', 'm-cancat', code);
+    for (const { id: pid } of CANCAT_PRODUCTS) {
+      run(db, 'INSERT INTO merchant_inventory (merchant_id, product_id, quantity, offered, updated_at) VALUES (?, ?, 50, 1, ?)', 'm-cancat', pid, invAt);
+    }
   });
   return true;
 }

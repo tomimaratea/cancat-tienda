@@ -134,7 +134,7 @@ export function dashboard(ctx: Ctx) {
 }
 
 export function referenceBusinesses(ctx: Ctx) {
-  const adherents = all<any>(ctx.db, "SELECT trade_name, lat, lng FROM merchants WHERE status = 'activo'");
+  const adherents = all<any>(ctx.db, "SELECT trade_name, lat, lng FROM merchants WHERE status = 'activo' AND is_operator = 0");
   return all<any>(ctx.db, 'SELECT * FROM reference_businesses').map((r) => {
     const near = adherents
       .map((m) => ({ name: m.trade_name, km: haversineKm(r, m) }))

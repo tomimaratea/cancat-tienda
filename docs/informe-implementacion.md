@@ -409,11 +409,13 @@ desborde ni errores de consola.
 
 Pedido de Tomi: una regla de arranque que no cambia el ranking general.
 
-- **Regla.** En cada zona (la localidad del código postal), 1 de cada `newMerchantOfferEvery`
+- **Regla.** En cada zona, 1 de cada `newMerchantOfferEvery`
   pedidos (hoy 10; 0 la desactiva) se ofrece primero a un comercio nuevo **elegible**: los mismos
   controles que el ranking (activo, cobertura del código postal, stock completo y actualizado,
   modalidad, logística que puede cotizar el plazo, capacidad del día y puntaje mínimo). Solo se
-  aplica en la primera oferta del pedido.
+  aplica en la primera oferta del pedido. **Zona** (decisión de Tomi): un radio de
+  `newMerchantZoneRadiusKm` (hoy 5 km) alrededor del domicilio del pedido, medido con el
+  centroide del código postal. Se cuentan los pedidos ya asignados dentro de ese radio.
 - **Rotación.** Si hay varios nuevos elegibles, va el que menos ofertas de arranque recibió y,
   a igualdad, el que la recibió hace más tiempo.
 - **Sin demora.** Si a un pedido le toca el turno y no hay ningún nuevo elegible, en la misma
@@ -431,16 +433,16 @@ Pedido de Tomi: una regla de arranque que no cambia el ranking general.
   del pedido también. Cada corrida guarda la decisión (`arranque` en `assignment_runs`).
 
 Archivos: `src/services/onboarding.ts` (nuevo), `src/services/assignment.ts`,
-`src/config/defaults.ts`, `src/domain/scoring.ts` (validación), `src/db/schema.sql`
-(`zone_order_counters`), `src/db/index.ts` (`assignment_attempts.offer_reason`),
+`src/config/defaults.ts`, `src/domain/scoring.ts` (validación), `src/db/index.ts`
+(`assignment_attempts.offer_reason`),
 `src/web/routes/admin.ts`, `test/onboarding.test.ts`.
 
 **Observación:** el puntaje de un comercio sin historial arranca en el valor neutro (suavizado
 bayesiano), así que un nuevo ya puede recibir ofertas por el ranking general. La regla de arranque
 le garantiza un piso de oportunidades aunque esté en una banda más baja.
 
-**Decisiones abiertas:** si la zona debe ser la localidad, el código postal o un radio; si el
-turno que no se pudo usar debería pasar al pedido siguiente (hoy no se acumula).
+**Decisión abierta:** si el turno que no se pudo usar debería pasar al pedido siguiente (hoy no
+se acumula).
 
 **Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 82 tests (7 nuevos en
 `test/onboarding.test.ts`: un local sin historial recibe la oferta en el décimo pedido de la zona,
@@ -448,4 +450,36 @@ si rechaza sigue el ranking, sin stock nunca entra y el pedido no se demora, rot
 nuevos, solo cuentan los resultados atribuibles y al llegar al umbral compite por puntaje,
 proporción configurable y validada, y el panel); demo construida y panel recorrido con Chromium a
 1280 y 390 px sin desborde ni errores de consola. **No** se publicó la demo con estos cambios.
+
+## 12. Respaldo de última instancia: CanCat vende directo (2026-12-02)
+
+Pedido de Tomi: si ningún comercio toma el pedido en un plazo corto, CanCat lo levanta para no
+perder la venta, **solo como última instancia**.
+
+**Esto cambia el modelo comercial de la especificación original**, que decía que CanCat no vende
+ni factura y que no se pierde la asignación a comercios. Está implementado como opción
+configurable y queda marcado para validar con abogado y contador antes de operar (ver
+`docs/revision-legal-y-fiscal.md`).
+
+- **Cuándo.** Si ningún comercio aceptó a los `cancatFallbackMinutes` (hoy 20) de la primera
+  oferta, o si los comercios se agotan antes (ninguno elegible o se llegó al máximo de
+  intentos). 0 lo desactiva y vuelve el comportamiento anterior (se cancela sin comercio).
+- **Qué pasa con la oferta en curso.** A los 20 minutos se anula con responsable CanCat: no
+  cuenta contra el comercio ni en su puntaje ni como oferta evaluable.
+- **CanCat como vendedor.** Es un registro aparte (`m-cancat`, `is_operator = 1`) que no compite
+  en el ranking ni en la regla de arranque y no tiene puntaje. Acepta o rechaza desde el portal
+  de comercios como cualquier vendedor, con su propio stock: si CanCat tampoco tiene stock
+  confirmado, el pedido se cancela sin comercio como antes.
+- **Datos.** Razón social, CUIT, condición de IVA, domicilio y contacto de CanCat siguen
+  `PENDIENTE` (no se inventaron). En la demo, el despacho sale del centro de la zona piloto y el
+  stock de CanCat es simulado; en producción hay que cargar el depósito real y su inventario.
+- **Panel.** La lista de comercios explica el respaldo y cuántos pedidos tomó CanCat; cada
+  pedido dice "Respaldo de última instancia: CanCat vende directo" y queda el evento
+  `respaldo_cancat`.
+
+**Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 88 tests (6 nuevos:
+zona por radio, CanCat fuera del ranking, respaldo al agotarse los comercios, respaldo a los 20
+minutos sin cargo al comercio, respaldo desactivado y CanCat sin stock); demo construida y panel
+recorrido con Chromium a 1280 y 390 px sin errores de consola. **No** se publicó la demo con estos
+cambios.
 
