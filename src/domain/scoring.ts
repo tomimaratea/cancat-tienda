@@ -13,11 +13,19 @@ export interface MerchantMetrics {
   acceptedInTime: number;
   /** Ofertas rechazadas por falta de stock declarado + faltantes detectados tras aceptar. */
   stockFailures: number;
-  /** Pedidos cumplidos (entregados o retirados). */
+  /**
+   * Universo: pedidos que el comercio tenía que cumplir (entregados, más los que tuvieron una
+   * falla atribuible). Cada pedido cuenta una sola vez.
+   */
+  dueOrders: number;
+  /** Pedidos entregados o retirados. */
   fulfilled: number;
-  /** Pedidos cumplidos dentro del plazo comprometido. */
+  /** Pedidos entregados dentro del plazo comprometido. */
   fulfilledOnTime: number;
-  /** Cancelaciones, faltantes y reclamos ATRIBUIBLES al comercio (verificados). */
+  /**
+   * Pedidos con al menos una falla ATRIBUIBLE al comercio (no entregado, cancelación, faltante o
+   * reclamo procedente). Se deduplica por pedido: varios eventos del mismo pedido cuentan una vez.
+   */
   attributableIncidents: number;
   /** Consultas/reclamos derivados al comercio. */
   tickets: number;
@@ -67,9 +75,13 @@ export function computeScore(m: MerchantMetrics, cfg: AssignmentConfig): ScoreBr
     cfg.subWeights.aceptacion_y_plazos.aceptacion_en_plazo * aceptacion +
     cfg.subWeights.aceptacion_y_plazos.cumplimiento_en_plazo * cumplimiento;
 
-  // Tasa de incidentes suavizada hacia (1 - prior) * umbral para no castigar a comercios nuevos.
+  // Entregas a tiempo: solo sobre lo entregado (una entrega tardía pesa acá).
+  // Pedidos con falla: sobre el universo de pedidos que correspondía cumplir (un no entregado
+  // pesa acá y no también como "tarde"). Suavizado hacia (1 - prior) * umbral para no castigar
+  // a comercios nuevos.
+  const universe = Math.max(m.dueOrders ?? m.fulfilled, m.attributableIncidents);
   const incidentRate =
-    (m.attributableIncidents + (1 - prior) * cfg.incidentRateForZero * k) / (m.fulfilled + k);
+    (m.attributableIncidents + (1 - prior) * cfg.incidentRateForZero * k) / (universe + k);
   const incumplimientos = clamp01(1 - incidentRate / cfg.incidentRateForZero);
 
   const atencion = smoothedRatio(m.ticketsResolvedInSla, m.tickets, prior, k);
@@ -96,7 +108,7 @@ export function computeScore(m: MerchantMetrics, cfg: AssignmentConfig): ScoreBr
     },
     incumplimientos: {
       value: incumplimientos,
-      detail: { tasa_incidentes_atribuibles: round4(incidentRate) },
+      detail: { tasa_pedidos_con_falla: round4(incidentRate), muestra_pedidos: universe },
     },
     atencion_posventa: {
       value: atencion,
@@ -147,6 +159,11 @@ export function validateConfig(cfg: AssignmentConfig): string[] {
   if (every !== undefined && !(Number.isInteger(every) && every >= 0)) errs.push('newMerchantOfferEvery debe ser un entero mayor o igual a 0 (0 la desactiva).');
   const thr = cfg.newMerchantThresholdOffers;
   if (thr !== undefined && !(Number.isInteger(thr) && thr >= 1)) errs.push('newMerchantThresholdOffers debe ser un entero mayor o igual a 1.');
+  const total = cfg.assignmentTotalMinutes;
+  if (total !== undefined && !(typeof total === 'number' && total > 0)) errs.push('assignmentTotalMinutes debe ser mayor que 0.');
+  if (total !== undefined && cfg.offerTimeoutMinutes > total) errs.push('offerTimeoutMinutes no puede superar assignmentTotalMinutes.');
+  const slot = cfg.capacitySlotHours;
+  if (slot !== undefined && !(typeof slot === 'number' && slot > 0 && slot <= 24)) errs.push('capacitySlotHours debe estar entre 0 y 24.');
   const rad = cfg.newMerchantZoneRadiusKm;
   if (rad !== undefined && !(typeof rad === 'number' && rad > 0)) errs.push('newMerchantZoneRadiusKm debe ser mayor que 0.');
   const fb = cfg.cancatFallbackMinutes;
@@ -169,10 +186,11 @@ export function explainScore(b: ScoreBreakdown, cfg: AssignmentConfig): Record<S
     ],
     aceptacion_y_plazos: [
       `Aceptó a tiempo ${m.acceptedInTime} de ${m.offers} ofertas atribuibles. Los rechazos por causas ajenas (operador logístico, fuerza mayor, CanCat, comprador o a determinar) no cuentan.${few(m.offers)}`,
-      `Entregó en plazo ${m.fulfilledOnTime} de ${m.fulfilled} pedidos cumplidos.${few(m.fulfilled)}`,
+      `Entregó en plazo ${m.fulfilledOnTime} de ${m.fulfilled} pedidos entregados (${m.fulfilled - m.fulfilledOnTime} tarde).${few(m.fulfilled)}`,
     ],
     incumplimientos: [
-      `${m.attributableIncidents} cancelaciones, faltas de entrega, faltantes o reclamos atribuibles sobre ${m.fulfilled} pedidos cumplidos. El factor llega a 0 con una tasa de ${Math.round(cfg.incidentRateForZero * 100)} %.`,
+      `${m.attributableIncidents} de ${m.dueOrders ?? m.fulfilled} pedidos que correspondía cumplir tuvieron una falla atribuible (no entregado, cancelación, faltante o reclamo procedente). Cada pedido cuenta una vez aunque tenga varios eventos. El factor llega a 0 con una tasa de ${Math.round(cfg.incidentRateForZero * 100)} %.${few(m.dueOrders ?? m.fulfilled)}`,
+      `Muestra: ${m.offers} ofertas, ${m.dueOrders ?? m.fulfilled} pedidos a cumplir, ${m.fulfilled} entregados, ${m.tickets} derivaciones. Los casos sin responsable quedan afuera hasta revisarlos.`,
     ],
     atencion_posventa: [
       `Resolvió en plazo ${m.ticketsResolvedInSla} de ${m.tickets} consultas y reclamos derivados.${few(m.tickets)}`,

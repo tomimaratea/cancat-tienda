@@ -9,7 +9,7 @@ import { getActiveConfig, saveConfig, recalculateScore } from '../src/services/s
 import { all } from '../src/db/index.js';
 
 const perfect: MerchantMetrics = {
-  offers: 100, acceptedInTime: 100, stockFailures: 0, fulfilled: 100, fulfilledOnTime: 100,
+  offers: 100, acceptedInTime: 100, stockFailures: 0, dueOrders: 100, fulfilled: 100, fulfilledOnTime: 100,
   attributableIncidents: 0, tickets: 100, ticketsResolvedInSla: 100, inventoryDays: 100, inventoryDaysFresh: 100,
   trainingsRequired: 4, trainingsCompleted: 4, brandAuditItemsTotal: 10, brandAuditItemsPassed: 10,
 };

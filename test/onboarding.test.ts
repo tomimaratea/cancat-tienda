@@ -155,8 +155,14 @@ describe('regla de arranque para comercios nuevos', () => {
   });
 });
 
-describe('respaldo de última instancia: CanCat vende directo', () => {
+describe('respaldo de última instancia: CanCat vende directo (apagado por defecto)', () => {
   const CANCAT = 'm-cancat';
+  const withFallback = () => {
+    const ctx = setup();
+    expect(getActiveConfig(ctx).cfg.cancatFallbackMinutes).toBe(0);
+    saveConfig(ctx, { ...getActiveConfig(ctx).cfg, cancatFallbackMinutes: 20, assignmentTotalMinutes: 30 } as any, 'test', 'respaldo activo');
+    return ctx;
+  };
   it('CanCat no compite en el ranking ni en la regla de arranque', async () => {
     const ctx = setup();
     const ids = await orders(ctx, 20);
@@ -166,7 +172,7 @@ describe('respaldo de última instancia: CanCat vende directo', () => {
   });
 
   it('si se agotan los comercios antes del plazo, el pedido pasa a CanCat en vez de cancelarse', async () => {
-    const ctx = setup();
+    const ctx = withFallback();
     run(ctx.db, "UPDATE merchant_inventory SET quantity = 0 WHERE merchant_id != ? AND product_id = 'p-silica-lavanda-38'", CANCAT);
     const [id] = await orders(ctx, 1);
     const a = firstAttempt(ctx, id);
@@ -182,7 +188,7 @@ describe('respaldo de última instancia: CanCat vende directo', () => {
   });
 
   it('a los 20 minutos sin aceptación pasa a CanCat, y la oferta en curso no cuenta contra el comercio', async () => {
-    const ctx = setup();
+    const ctx = withFallback();
     const { processTimeouts } = await import('../src/services/assignment.js');
     const [id] = await orders(ctx, 1);
     const first = firstAttempt(ctx, id);

@@ -29,6 +29,8 @@ export function migrate(db: DB): DB {
   if (!ocols.has('cancel_reason_code')) db.exec('ALTER TABLE orders ADD COLUMN cancel_reason_code TEXT');
   const mcols = new Set((db.prepare('PRAGMA table_info(merchants)').all() as { name: string }[]).map((c) => c.name));
   // Vendedor directo CanCat (respaldo de última instancia): no compite en el ranking.
+  // Cupo real por franja horaria (null: sin límite por franja).
+  if (!mcols.has('orders_per_slot')) db.exec('ALTER TABLE merchants ADD COLUMN orders_per_slot INTEGER');
   if (!mcols.has('is_operator')) db.exec('ALTER TABLE merchants ADD COLUMN is_operator INTEGER NOT NULL DEFAULT 0');
   const acols = new Set((db.prepare('PRAGMA table_info(assignment_attempts)').all() as { name: string }[]).map((c) => c.name));
   for (const c of ['responsible', 'reviewed_by', 'reviewed_at', 'review_note', 'offer_reason']) if (!acols.has(c)) db.exec(`ALTER TABLE assignment_attempts ADD COLUMN ${c} TEXT`);

@@ -80,6 +80,7 @@ export const INVOICE_STATUS = {
 
 export const CANCEL_REASON = {
   SIN_COMERCIO: 'sin_comercio_disponible',
+  PLAZO_VENCIDO: 'plazo_confirmacion_vencido',
   RESERVA_VENCIDA: 'reserva_vencida_sin_pago',
   PAGO_RECHAZADO: 'pago_rechazado',
   COMERCIO_CANCELO: 'cancelado_por_comercio',

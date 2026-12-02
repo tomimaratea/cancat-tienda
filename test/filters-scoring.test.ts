@@ -6,7 +6,7 @@ import { merchantUpdateFulfillment, payAndConfirm } from '../src/services/orders
 import { activeCatalogFilters, networkStock, searchCatalog } from '../src/services/catalog.js';
 import { listReasons, reclassify, registerIssue, saveReason } from '../src/services/issues.js';
 import { filterOrders, listIssueEvents, parseOpsFilters, summarizeEvents } from '../src/services/ops-filters.js';
-import { collectMetrics, getActiveConfig, recalculateScore } from '../src/services/scores.js';
+import { collectMetrics, getActiveConfig, recalculateScore, saveConfig } from '../src/services/scores.js';
 import { explainScore } from '../src/domain/scoring.js';
 import { createApp } from '../src/web/app.js';
 import { all } from '../src/db/index.js';
@@ -240,19 +240,30 @@ describe('calificación y asignación', () => {
   it('los incumplimientos atribuibles bajan el puntaje y el comercio pierde prioridad; los ajenos no', async () => {
     const ctx = setup();
     run(ctx.db, EQUAL_HISTORY);
+    // Sin la regla de arranque, para mirar solo el efecto del puntaje.
+    saveConfig(ctx, { ...getActiveConfig(ctx).cfg, newMerchantOfferEvery: 0 }, 'test', 'sin arranque');
     const a = await confirmedOrder(ctx);
     const loser = a.merchantId;
     const other = loser === 'm-demo-escobar' ? 'm-demo-maschwitz' : 'm-demo-escobar';
     const s0 = recalculateScore(ctx, loser).score;
     for (let i = 0; i < 3; i++) registerIssue(ctx, { orderId: a.id, kind: 'falta_entrega', reasonCode: 'direccion_incompleta', detail: `ajeno ${i}`, by: 'admin' });
     expect(recalculateScore(ctx, loser).score).toBe(s0);
+    // Ocho eventos del mismo pedido cuentan como un solo pedido con falla.
     for (let i = 0; i < 8; i++) registerIssue(ctx, { orderId: a.id, kind: 'falta_entrega', reasonCode: 'sin_logistica', detail: `propio ${i}`, by: 'admin' });
+    const once = collectMetrics(ctx, loser, getActiveConfig(ctx).cfg);
+    expect(once.attributableIncidents).toBe(1 + 1); // 1 del historial + 1 pedido
+    // Más pedidos del mismo comercio con falla sí bajan el puntaje.
+    for (let i = 0; i < 8; i++) {
+      const o = await confirmedOrder(ctx);
+      if (o.merchantId === loser) registerIssue(ctx, { orderId: o.id, kind: 'falta_entrega', reasonCode: 'sin_logistica', detail: 'propio', by: 'admin' });
+    }
     const s1 = recalculateScore(ctx, loser);
     const s2 = recalculateScore(ctx, other);
     expect(s1.score).toBeLessThan(s0);
     expect(s2.score).toBeGreaterThan(s1.score);
-    expect(explainScore(s1.breakdown, getActiveConfig(ctx).cfg).incumplimientos[0]).toMatch(/^\d+ cancelaciones/);
-    // El próximo pedido se ofrece primero al comercio con mejor desempeño.
+    expect(explainScore(s1.breakdown, getActiveConfig(ctx).cfg).incumplimientos[0]).toMatch(/^\d+ de \d+ pedidos que correspondía cumplir/);
+    // El próximo pedido se ofrece primero al comercio con mejor desempeño (con stock repuesto).
+    run(ctx.db, "UPDATE merchant_inventory SET quantity = 50, updated_at = ? WHERE product_id = 'p-silica-lavanda-38'", ctx.clock.now().toISOString());
     const { id } = await placeOrder(ctx);
     expect(pendingAttempt(ctx, id).merchant_id).toBe(other);
   });
@@ -262,7 +273,7 @@ describe('calificación y asignación', () => {
     const m = 'm-demo-escobar';
     const inputs = collectMetrics(ctx, m, getActiveConfig(ctx).cfg);
     expect(Object.keys(inputs).sort()).toEqual([
-      'acceptedInTime', 'attributableIncidents', 'brandAuditItemsPassed', 'brandAuditItemsTotal', 'fulfilled', 'fulfilledOnTime',
+      'acceptedInTime', 'attributableIncidents', 'brandAuditItemsPassed', 'brandAuditItemsTotal', 'dueOrders', 'fulfilled', 'fulfilledOnTime',
       'inventoryDays', 'inventoryDaysFresh', 'offers', 'stockFailures', 'tickets', 'ticketsResolvedInSla', 'trainingsCompleted', 'trainingsRequired',
     ]);
     const before = recalculateScore(ctx, m).score;

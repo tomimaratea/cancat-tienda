@@ -16,6 +16,32 @@ function orderConfig(ctx: Ctx, orderId: string): ActiveConfig {
   return getConfigVersion(ctx, o.config_version_id);
 }
 
+/** Franja horaria (hora de Argentina, UTC-3) que contiene `now`, para el cupo real por franja. */
+export function slotWindow(now: Date, hours: number) {
+  const off = 3 * 3600_000;
+  const size = hours * 3600_000;
+  const start = Math.floor((now.getTime() - off) / size) * size + off;
+  const hh = (ms: number) => String(new Date(ms - off).getUTCHours()).padStart(2, '0');
+  return { start: new Date(start).toISOString(), end: new Date(start + size).toISOString(), label: `${hh(start)} a ${hh(start + size)} h` };
+}
+
+/** Pedidos aceptados por el comercio en la franja actual (cuentan contra su cupo por franja). */
+export function slotOrders(ctx: Ctx, merchantId: string, slot: { start: string; end: string }) {
+  return get<{ n: number }>(ctx.db,
+    `SELECT COUNT(*) n FROM assignment_attempts a JOIN orders o ON o.id = a.order_id
+      WHERE a.merchant_id = ? AND a.outcome = 'aceptado' AND a.responded_at >= ? AND a.responded_at < ? AND o.status != 'cancelado'`,
+    merchantId, slot.start, slot.end)!.n;
+}
+
+/** Inicio de la búsqueda de comercio (primera oferta) y minutos que quedan del plazo total. */
+export function assignmentWindow(ctx: Ctx, orderId: string, cfg: { assignmentTotalMinutes?: number; offerTimeoutMinutes: number }) {
+  const first = get<{ t: string | null }>(ctx.db, 'SELECT MIN(offered_at) t FROM assignment_attempts WHERE order_id = ?', orderId)!.t;
+  const now = ctx.clock.now().getTime();
+  const totalMs = (cfg.assignmentTotalMinutes ?? 60) * 60_000;
+  const start = first ? Date.parse(first) : now;
+  return { start, endsAt: new Date(start + totalMs), remainingMs: start + totalMs - now };
+}
+
 /** Stock disponible = declarado - reservado por otros pedidos activos. */
 export function availableStock(ctx: Ctx, merchantId: string, productId: string, excludeOrderId?: string) {
   const inv = get<any>(
@@ -65,6 +91,7 @@ export function evaluateMerchantsForOrder(ctx: Ctx, orderId: string, active = or
       db, "SELECT MAX(responded_at) last FROM assignment_attempts WHERE merchant_id = ? AND outcome = 'aceptado'", m.id,
     )!;
     const snap = currentScore(ctx, m.id, active);
+    const slot = slotWindow(now, active.cfg.capacitySlotHours ?? 4);
     const logistics = logisticsFor(ctx, m, order, pc, items);
     const input: CandidateInput = {
       merchantId: m.id,
@@ -78,6 +105,9 @@ export function evaluateMerchantsForOrder(ctx: Ctx, orderId: string, active = or
       items: items.map((i) => ({ productId: i.product_id, requested: i.quantity, ...availableStock(ctx, m.id, i.product_id, orderId) })),
       activeOrdersToday: load,
       dailyCapacity: m.daily_capacity,
+      slotOrders: slotOrders(ctx, m.id, slot),
+      slotCapacity: m.orders_per_slot ?? null,
+      slotLabel: slot.label,
       alreadyAttempted: attempted,
       score: snap.score,
       scoreSnapshotId: snap.id,
@@ -119,6 +149,9 @@ export async function offerNext(ctx: Ctx, orderId: string): Promise<OfferResult>
     const active = orderConfig(ctx, orderId);
     const now = ctx.clock.now();
     const attempts = get<{ n: number }>(ctx.db, 'SELECT COUNT(*) n FROM assignment_attempts WHERE order_id = ?', orderId)!.n;
+    // Plazo TOTAL: los reintentos solo usan el tiempo que queda.
+    const win = assignmentWindow(ctx, orderId, active.cfg);
+    const timeLeft = win.remainingMs > 0;
 
     const evals = evaluateMerchantsForOrder(ctx, orderId, active);
     const ranked = rankCandidates(evals);
@@ -126,7 +159,7 @@ export async function offerNext(ctx: Ctx, orderId: string): Promise<OfferResult>
     // si a este pedido le toca el turno, el comercio nuevo elegido va primero y el resto sigue igual.
     const arranque: OnboardingDecision | null = attempts === 0 ? decideOnboarding(ctx, order, evals, active.cfg) : null;
     const onboardingPick = arranque?.elegido ? ranked.find((e) => e.merchantId === arranque.elegido) : undefined;
-    const chosen = attempts < active.cfg.maxAttempts && !forceFallback.has(orderId) ? onboardingPick ?? ranked[0] : undefined;
+    const chosen = timeLeft && attempts < active.cfg.maxAttempts && !forceFallback.has(orderId) ? onboardingPick ?? ranked[0] : undefined;
     let offerReason = onboardingPick && chosen === onboardingPick ? 'arranque' : 'ranking';
     // Última instancia: sin comercios disponibles, se ofrece a CanCat como vendedor directo.
     let fallback: Evaluation | undefined;
@@ -145,7 +178,7 @@ export async function offerNext(ctx: Ctx, orderId: string): Promise<OfferResult>
     const pick = chosen ?? fallback;
 
     if (!pick) {
-      cancelWithoutMerchant(ctx, orderId);
+      cancelWithoutMerchant(ctx, orderId, !timeLeft);
       return { kind: 'no_merchant' };
     }
     const a = run(
@@ -153,7 +186,8 @@ export async function offerNext(ctx: Ctx, orderId: string): Promise<OfferResult>
       `INSERT INTO assignment_attempts (order_id, merchant_id, run_id, attempt_number, score_snapshot_id, offered_at, deadline_at, outcome, offer_reason)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'pendiente', ?)`,
       orderId, pick.merchantId, Number(runRes.lastInsertRowid), attempts + 1, pick.scoreSnapshotId,
-      now.toISOString(), addMinutes(now, active.cfg.offerTimeoutMinutes).toISOString(), offerReason,
+      now.toISOString(),
+      new Date(Math.min(addMinutes(now, active.cfg.offerTimeoutMinutes).getTime(), win.endsAt.getTime())).toISOString(), offerReason,
     );
     // Evento interno: el cliente no ve intentos individuales ni recibe correos por ellos.
     logEvent(ctx, orderId, fallback ? 'respaldo_cancat' : 'oferta_a_comercio', 'sistema', { merchant_id: pick.merchantId, intento: attempts + 1, motivo: offerReason });
@@ -163,9 +197,10 @@ export async function offerNext(ctx: Ctx, orderId: string): Promise<OfferResult>
   return result;
 }
 
-function cancelWithoutMerchant(ctx: Ctx, orderId: string) {
+function cancelWithoutMerchant(ctx: Ctx, orderId: string, timedOut = false) {
   releaseReservations(ctx, orderId);
-  transition(ctx, orderId, ORDER_STATUS.CANCELADO, 'sistema', { cancel_reason: CANCEL_REASON.SIN_COMERCIO, cancel_reason_code: 'sin_comercio_disponible', assigned_merchant_id: null });
+  const reason = timedOut ? CANCEL_REASON.PLAZO_VENCIDO : CANCEL_REASON.SIN_COMERCIO;
+  transition(ctx, orderId, ORDER_STATUS.CANCELADO, 'sistema', { cancel_reason: reason, cancel_reason_code: reason, assigned_merchant_id: null });
 }
 
 async function notifyNoMerchant(ctx: Ctx, orderId: string) {
@@ -221,6 +256,33 @@ export async function respondToOffer(
     }
 
     const items = all<any>(ctx.db, 'SELECT product_id, quantity FROM order_items WHERE order_id = ?', order.id);
+    // Al aceptar se vuelve a validar todo: stock completo (sin dividir el carrito), inventario
+    // actualizado dentro del plazo, capacidad simultánea y cupo de la franja.
+    const cfgNow = getConfigVersion(ctx, order.config_version_id).cfg;
+    const maxAge = cfgNow.maxInventoryAgeHours * 3600_000;
+    const stale = items.filter((i) => {
+      const st = availableStock(ctx, merchantId, i.product_id, order.id);
+      return !st.updatedAt || now.getTime() - Date.parse(st.updatedAt) > maxAge;
+    });
+    if (stale.length) {
+      run(ctx.db, "UPDATE assignment_attempts SET outcome = 'sin_stock', reason_code = 'sin_stock', responsible = 'comercio', reason = ?, responded_at = ? WHERE id = ?",
+        `Inventario sin actualizar en las últimas ${cfgNow.maxInventoryAgeHours} h (${stale.map((s) => s.product_id).join(', ')})`, nowIso, attemptId);
+      logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: 'sin_stock', motivo: 'inventario_desactualizado' });
+      return 'sin_stock';
+    }
+    const mm = get<any>(ctx.db, 'SELECT * FROM merchants WHERE id = ?', merchantId)!;
+    const openLoad = get<{ n: number }>(ctx.db,
+      `SELECT COUNT(*) n FROM assignment_attempts a JOIN orders o ON o.id = a.order_id
+        WHERE a.merchant_id = ? AND a.outcome = 'aceptado' AND a.responded_at >= ? AND o.status IN (${OPEN_ASSIGNED.map(() => '?').join(',')})`,
+      merchantId, new Date(now.getTime() - 86400_000).toISOString(), ...OPEN_ASSIGNED)!.n;
+    const slot = slotWindow(now, cfgNow.capacitySlotHours ?? 4);
+    const full = openLoad >= mm.daily_capacity ? `capacidad ${openLoad}/${mm.daily_capacity}`
+      : mm.orders_per_slot != null && slotOrders(ctx, merchantId, slot) >= mm.orders_per_slot ? `cupo de la franja ${slot.label} completo (${mm.orders_per_slot})` : null;
+    if (full) {
+      run(ctx.db, "UPDATE assignment_attempts SET outcome = 'rechazado', reason_code = 'capacidad_completa', responsible = 'comercio', reason = ?, responded_at = ? WHERE id = ?", full, nowIso, attemptId);
+      logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: 'rechazado', motivo: 'capacidad_completa' });
+      return 'rechazado';
+    }
     const short = items.filter((i) => availableStock(ctx, merchantId, i.product_id, order.id).available < i.quantity);
     if (short.length) {
       run(

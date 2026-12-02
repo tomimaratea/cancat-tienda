@@ -81,14 +81,26 @@ export function collectMetrics(ctx: Ctx, merchantId: string, cfg: AssignmentConf
   );
 
   // Cancelaciones, faltas de entrega, faltantes y reclamos ATRIBUIBLES al comercio
-  // (order_issues con responsable "comercio"). Los de otros responsables no cuentan.
+  // (order_issues con responsable "comercio"). Los de otros responsables o "a determinar" no
+  // cuentan. Se deduplica: un pedido con varios eventos cuenta como un pedido con falla, y los
+  // faltantes se cuentan una vez por pedido y motivo.
   const inc = get<any>(
     db,
-    `SELECT COUNT(*) n, SUM(CASE WHEN r.counts_as_stock = 1 THEN 1 ELSE 0 END) faltantes
+    `SELECT COUNT(DISTINCT i.order_id) n,
+            COUNT(DISTINCT CASE WHEN r.counts_as_stock = 1 THEN i.order_id || '|' || i.reason_code END) faltantes
        FROM order_issues i JOIN issue_reasons r ON r.code = i.reason_code
       WHERE i.merchant_id = ? AND i.responsible = 'comercio' AND i.created_at >= ?`,
     merchantId, since,
   );
+  // Universo: pedidos entregados más pedidos con falla atribuible, cada uno una sola vez.
+  const due = get<{ n: number }>(
+    db,
+    `SELECT COUNT(*) n FROM (
+       SELECT id FROM orders WHERE assigned_merchant_id = ? AND delivered_at IS NOT NULL AND delivered_at >= ?
+       UNION
+       SELECT order_id FROM order_issues WHERE merchant_id = ? AND responsible = 'comercio' AND created_at >= ?)`,
+    merchantId, since, merchantId, since,
+  )!;
 
   const slaMs = STORE_CONFIG.support.slaHours * 3600_000;
   const tk = all<any>(
@@ -120,6 +132,8 @@ export function collectMetrics(ctx: Ctx, merchantId: string, cfg: AssignmentConf
     offers: h.offers + (att.offers ?? 0),
     acceptedInTime: h.accepted_in_time + (att.accepted ?? 0),
     stockFailures: h.stock_failures + (att.no_stock ?? 0) + (inc.faltantes ?? 0),
+    // Historial previo: se asume que sus incidentes fueron pedidos no entregados (aproximación).
+    dueOrders: h.fulfilled + h.attributable_incidents + due.n,
     fulfilled: h.fulfilled + ful.fulfilled,
     fulfilledOnTime: h.fulfilled_on_time + (ful.on_time ?? 0),
     attributableIncidents: h.attributable_incidents + inc.n,

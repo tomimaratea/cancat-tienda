@@ -12,8 +12,13 @@ export interface CandidateInput {
   logisticsOk: boolean;
   logisticsDetail?: string;
   items: { productId: string; requested: number; available: number; offered: boolean; updatedAt: string | null }[];
+  /** Pedidos aceptados en las últimas 24 h que siguen abiertos (capacidad simultánea). */
   activeOrdersToday: number;
   dailyCapacity: number;
+  /** Pedidos aceptados en la franja horaria actual y cupo real de la franja (null: sin límite). */
+  slotOrders?: number;
+  slotCapacity?: number | null;
+  slotLabel?: string;
   alreadyAttempted: boolean;
   score: number;
   scoreSnapshotId: number | null;
@@ -30,6 +35,7 @@ export type CheckName =
   | 'productos_y_cantidades'
   | 'inventario_actualizado'
   | 'capacidad_diaria'
+  | 'cupo_franja'
   | 'no_intentado_antes'
   | 'puntaje_minimo';
 
@@ -73,7 +79,12 @@ export function evaluateCandidate(c: CandidateInput, cfg: AssignmentConfig, now:
     {
       name: 'capacidad_diaria',
       ok: c.activeOrdersToday < c.dailyCapacity,
-      detail: `${c.activeOrdersToday}/${c.dailyCapacity}`,
+      detail: `${c.activeOrdersToday}/${c.dailyCapacity} pedidos abiertos aceptados en 24 h`,
+    },
+    {
+      name: 'cupo_franja',
+      ok: c.slotCapacity == null || (c.slotOrders ?? 0) < c.slotCapacity,
+      detail: c.slotCapacity == null ? 'sin cupo por franja cargado' : `${c.slotOrders ?? 0}/${c.slotCapacity} en la franja ${c.slotLabel ?? ''}`,
     },
     { name: 'no_intentado_antes', ok: !c.alreadyAttempted },
     { name: 'puntaje_minimo', ok: c.score >= cfg.minScore, detail: `${c.score} >= ${cfg.minScore}` },
