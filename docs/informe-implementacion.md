@@ -349,3 +349,24 @@ como prueba de entrega y qué pasa si el comprador no confirma.
 confirmación y reporte del comprador sin penalizar, y las pantallas); `npm run build:demo` y
 recorrido con Chromium a 1280 y 390 px sin desborde horizontal ni errores de consola. **No** se
 publicó la demo con estos cambios.
+
+## 9. Agregar al carrito sin salir de la página (2026-12-02)
+
+A pedido de Tomi, con la experiencia de Mercado Libre como referencia de interacción (no se copió
+su diseño):
+
+- **Agregar al carrito** ya no lleva al carrito: vuelve a la misma página, con los filtros y la
+  posición del producto, y muestra un aviso fijo arriba con el producto, las unidades, el
+  subtotal y los botones **Continuar compra** (paso de entrega) y **Ver carrito**. El contador del
+  encabezado se actualiza.
+- **Comprar ahora** en la ficha del producto: agrega la cantidad elegida y va directo al paso de
+  entrega. Diferencia con Mercado Libre: allí "Comprar ahora" compra solo ese producto; acá suma
+  al carrito y se compra todo lo que haya en él.
+- La vuelta solo acepta rutas internas de la tienda (no redirige a otros sitios).
+
+Archivos: `src/web/routes/store.ts`, `src/web/html.ts`, `src/browser/main.ts`,
+`src/browser/shell.html`, `test/web.test.ts`, `README.md`.
+
+**Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 72 tests (uno nuevo);
+demo construida y recorrida con Chromium a 1280 y 390 px sin desborde ni errores de consola.
+

@@ -175,4 +175,33 @@ describe('web', () => {
       expect(r.source_url).toMatch(/^https:\/\/www\.cancat\.com\.ar\/producto\//);
     }
   });
+
+  it('agregar al carrito te deja en la misma página y "Comprar ahora" va a la entrega', async () => {
+    const ctx = setup();
+    const app = createApp(ctx, { adminToken: 'token-de-prueba' });
+    const home = await request(app).get('/?especie=gato&precio_max=20000');
+    expect(home.text).toContain('name="volver" value="/?especie=gato&amp;precio_max=20000"');
+    const add = await request(app).post('/carrito/agregar').type('form')
+      .send({ productId: 'p-silica-lavanda-38', quantity: 2, volver: '/?especie=gato&precio_max=20000' });
+    expect(add.status).toBe(303);
+    expect(add.headers.location).toBe('/?especie=gato&precio_max=20000&agregado=p-silica-lavanda-38#p-p-silica-lavanda-38');
+    const cart = cookieFrom(add, 'cart')!;
+    const back = await request(app).get(add.headers.location.split('#')[0]).set('Cookie', cart);
+    expect(back.text).toContain('Agregaste Piedra Silica Lavanda');
+    expect(back.text).toContain('2 en el carrito');
+    expect(back.text).toContain('href="/checkout">Continuar compra');
+    // Sin cookie de carrito, no se muestra el aviso.
+    expect((await request(app).get(add.headers.location.split('#')[0])).text).not.toContain('Agregaste');
+
+    const prod = await request(app).get('/producto/p-silica-lavanda-38');
+    expect(prod.text).toContain('Comprar ahora');
+    const buy = await request(app).post('/carrito/agregar').set('Cookie', cart).type('form')
+      .send({ productId: 'p-silica-lavanda-38', quantity: 1, comprar: '1', volver: '/producto/p-silica-lavanda-38' });
+    expect(buy.headers.location).toBe('/checkout');
+
+    for (const evil of ['//evil.example', 'https://evil.example', 'javascript:alert(1)', '/carrito']) {
+      const r = await request(app).post('/carrito/agregar').set('Cookie', cart).type('form').send({ productId: 'p-silica-lavanda-38', quantity: 1, volver: evil });
+      expect(r.headers.location.startsWith('/?agregado=')).toBe(true);
+    }
+  });
 });

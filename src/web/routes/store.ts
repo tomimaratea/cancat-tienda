@@ -20,7 +20,35 @@ export function storeRoutes(ctx: Ctx): Router {
     return id ? getCart(ctx, id).items.reduce((a: number, i: any) => a + i.quantity, 0) : 0;
   };
   const page = (req: Request, title: string, body: Raw, extra: { refreshSeconds?: number; query?: string } = {}) =>
-    layout({ title, demo: ctx.demoMode, cartCount: cartCount(req), section: 'tienda', ...extra }, body);
+    layout({ title, demo: ctx.demoMode, cartCount: cartCount(req), section: 'tienda', ...extra }, html`${addedToast(req)}${body}`);
+
+  /** Aviso de "agregaste al carrito" que aparece en la misma página, sin llevar al carrito. */
+  const addedToast = (req: Request) => {
+    if (req.path === '/carrito' || !req.query.agregado) return '';
+    const p = get<any>(ctx.db, 'SELECT id, name FROM products WHERE id = ?', String(req.query.agregado));
+    const cart = getCart(ctx, cookies(req).cart);
+    const line = cart.items.find((i: any) => i.id === p?.id);
+    if (!p || !line) return '';
+    const units = cart.items.reduce((a: number, i: any) => a + i.quantity, 0);
+    return html`<div class="added-toast" role="status" aria-live="polite">
+      <p><strong>✓ Agregaste ${p.name} al carrito</strong><br><span class="small muted">${line.quantity} en el carrito · ${units} ${units === 1 ? 'unidad' : 'unidades'} en total · subtotal ${money(cart.subtotal)}</span></p>
+      <div class="actions"><a class="btn" href="/checkout">Continuar compra</a><a class="btn secondary" href="/carrito">Ver carrito</a></div>
+    </div>`;
+  };
+
+  const backPath = (req: Request) => {
+    const u = new URL(req.originalUrl, 'http://tienda.local');
+    u.searchParams.delete('agregado');
+    return `${u.pathname}${u.search}`;
+  };
+
+  /** Vuelve a la página de origen (solo rutas internas de la tienda) con el aviso de producto agregado. */
+  const backWithAdded = (from: unknown, productId: string) => {
+    const path = typeof from === 'string' && /^\/(?!\/)/.test(from) && !from.startsWith('/carrito') && !from.startsWith('/checkout') ? from : '/';
+    const u = new URL(path, 'http://tienda.local');
+    u.searchParams.set('agregado', productId);
+    return `${u.pathname}${u.search}#p-${productId}`;
+  };
 
   const networkStock = () => catalogNetworkStock(ctx);
 
@@ -85,7 +113,7 @@ export function storeRoutes(ctx: Ctx): Router {
         <p><a class="btn secondary" href="/">Ver todo el catálogo</a></p></div>` : html`
       <ul class="grid" style="list-style:none;padding:0;margin:0">${products.map((p) => {
         const has = (stock.get(p.id) ?? 0) > 0;
-        return html`<li class="card product">
+        return html`<li class="card product" id="p-${p.id}">
           <a href="/producto/${p.id}" tabindex="-1" aria-hidden="true">${productImage(p)}</a>
           <div class="meta"><span class="badge">${speciesLabel(p.species)}</span><span>${p.category ?? ''}</span></div>
           <h3><a href="/producto/${p.id}">${p.name}</a></h3>
@@ -95,6 +123,7 @@ export function storeRoutes(ctx: Ctx): Router {
           ${availability(stock, p.id)}
           <form class="buy" method="post" action="/carrito/agregar">
             <input type="hidden" name="productId" value="${p.id}">
+            <input type="hidden" name="volver" value="${backPath(req)}">
             <div><label class="sr-only" for="q-${p.id}">Cantidad de ${p.name}</label><input id="q-${p.id}" type="number" name="quantity" min="1" max="99" value="1" inputmode="numeric" ${raw(has ? '' : 'disabled')}></div>
             <button ${raw(has ? '' : 'disabled')} aria-label="Agregar ${p.name} al carrito">${has ? 'Agregar al carrito' : 'Sin stock'}</button>
           </form>
@@ -118,10 +147,12 @@ export function storeRoutes(ctx: Ctx): Router {
           <div class="price" style="font-size:28px">${money(p.price_cents)}</div>
           <p class="small muted" style="margin-top:0">${STORE_CONFIG.pricesAreReference ? 'Precio de referencia. ' : ''}IVA incluido. El costo de envío o retiro se informa antes de cerrar el pedido.</p>
           ${availability(stock, p.id)}
-          <form method="post" action="/carrito/agregar" class="row" style="align-items:end">
+          <form method="post" action="/carrito/agregar" class="buy-box" id="p-${p.id}">
             <input type="hidden" name="productId" value="${p.id}">
+            <input type="hidden" name="volver" value="/producto/${p.id}">
             <div style="width:100px"><label for="q" style="margin-top:0">Cantidad</label><input id="q" type="number" name="quantity" min="1" max="99" value="1" inputmode="numeric" ${raw(has ? '' : 'disabled')}></div>
-            <button ${raw(has ? '' : 'disabled')}>${has ? 'Agregar al carrito' : 'Sin stock en la red'}</button>
+            ${has ? html`<button name="comprar" value="1">Comprar ahora</button>
+            <button class="secondary">Agregar al carrito</button>` : html`<button disabled>Sin stock en la red</button>`}
           </form>
           <dl class="kv card">
             <dt>Presentación</dt><dd>${p.presentation}</dd>
@@ -144,7 +175,9 @@ export function storeRoutes(ctx: Ctx): Router {
     } catch {
       return res.status(400).send(page(req, 'Error', html`<h1>No pudimos agregar el producto</h1><p><a href="/">Volver al catálogo</a></p>`));
     }
-    res.redirect(303, `/carrito?agregado=${encodeURIComponent(productId)}`);
+    // "Comprar ahora" va directo al paso de entrega; "Agregar al carrito" te deja donde estabas.
+    if (req.body.comprar === '1') return res.redirect(303, '/checkout');
+    res.redirect(303, backWithAdded(req.body.volver, productId));
   });
 
   r.post('/carrito/actualizar', (req, res) => {

@@ -100,7 +100,9 @@ El checkout muestra 4 pasos: Productos, Entrega, Revisión y datos, Cierre.
 
 1. **Catálogo y carrito** (`/`, `/carrito`): búsqueda, filtro por mascota (perro o gato) y
    categoría, orden por nombre o precio, y disponibilidad según el inventario de los comercios
-   activos de la red.
+   activos de la red. "Agregar al carrito" te deja en la misma página (con los filtros y la
+   posición) y muestra un aviso con "Continuar compra" y "Ver carrito". En la ficha del producto,
+   "Comprar ahora" agrega y va directo al paso de entrega.
 2. **Entrega** (`/checkout`): **solo** código postal, envío o retiro y un cupón opcional. No se
    piden datos personales ni se cobra nada.
 3. **Búsqueda de comercio** (estado `buscando_comercio`): la página se actualiza sola. Los

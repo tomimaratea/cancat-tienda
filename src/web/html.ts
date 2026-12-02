@@ -120,6 +120,11 @@ td,th{font-variant-numeric:tabular-nums}
 .active-filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
 .fchip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--brand);background:var(--card);color:var(--ink);border-radius:999px;padding:3px 12px;font-size:14px;text-decoration:none}.fchip:hover{background:var(--bg)}.fchip span{font-weight:700}
 .price-kind{margin-top:6px}
+.added-toast{position:sticky;top:8px;z-index:20;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--brand);border-left:6px solid var(--brand);border-radius:12px;padding:12px 16px;margin:12px 0;box-shadow:0 6px 20px rgba(0,0,0,.12)}
+.added-toast p{margin:0;min-width:0}.added-toast .actions{display:flex;gap:8px;flex-wrap:wrap}
+@media (max-width:560px){.added-toast .actions{width:100%}.added-toast .actions .btn{flex:1}}
+.buy-box{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+[id^="p-"]{scroll-margin-top:120px}
 .filters-admin{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;align-items:end;margin:12px 0 4px}.filters-admin label{margin:0 0 4px;font-size:14px}
 .spark{display:inline-flex;align-items:flex-end;gap:2px;height:28px}.spark i{display:block;width:6px;background:var(--brand);border-radius:2px 2px 0 0}
 .notice{background:var(--demo);color:var(--demo-ink);border-radius:10px;padding:10px 14px}

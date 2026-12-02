@@ -90,6 +90,10 @@ class Pane {
   }
   async request(method: string, url: string, body: Record<string, string> = {}, push = true) {
     clearTimeout(this.timer);
+    // El ancla (#p-...) no viaja al servidor: se usa para ubicar el producto después de pintar.
+    let hash = '';
+    const cut = (u: string) => { const i = u.indexOf('#'); if (i >= 0) { hash = u.slice(i + 1); return u.slice(0, i); } return u; };
+    url = cut(url);
     let res = await dispatch(app, method, url, body, this.cookieHeader());
     let hops = 0;
     while (true) {
@@ -99,14 +103,14 @@ class Pane {
         this.cookies.set(kv.slice(0, i), kv.slice(i + 1));
       }
       if (!res.location || hops++ > 5) break;
-      url = res.location;
+      url = cut(res.location);
       res = await dispatch(app, 'GET', url, {}, this.cookieHeader());
     }
     const moved = url !== this.path;
     if (push && moved) this.history.push(this.path);
     this.path = url;
     this.loaded = true;
-    this.render(res.html, push && moved);
+    this.render(res.html, push && moved && !hash, hash);
     if (method === 'POST') save();
   }
   refresh() {
@@ -116,7 +120,7 @@ class Pane {
     const prev = this.history.pop();
     if (prev) this.request('GET', prev, {}, false);
   }
-  render(html: string, toTop: boolean) {
+  render(html: string, toTop: boolean, hash = '') {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const refresh = doc.querySelector('meta[http-equiv="refresh"]');
     doc.querySelectorAll('.demo, .skip').forEach((n) => n.remove()); // el aviso y el selector de demo ya están en la barra superior
@@ -129,6 +133,12 @@ class Pane {
         (body.querySelector('h1') as HTMLElement | null)?.setAttribute('tabindex', '-1');
         (body.querySelector('h1') as HTMLElement | null)?.focus({ preventScroll: true });
       }
+    }
+    if (hash && this.visible) {
+      // Producto recién agregado: se queda a la vista y se avisa sin mover la página al carrito.
+      const target = body.querySelector(`[id="${globalThis.CSS.escape(hash)}"]`) as HTMLElement | null;
+      target?.scrollIntoView({ block: 'center' });
+      (body.querySelector('.added-toast') as HTMLElement | null)?.focus?.({ preventScroll: true });
     }
     if (refresh) {
       const secs = Number(refresh.getAttribute('content')) || 5;
@@ -189,7 +199,17 @@ function status(t: string) {
   if (s) s.textContent = t;
 }
 
+/** El aviso de "agregaste al carrito" queda debajo de la barra de la demo, que es fija en pantallas anchas. */
+function trackShellbar() {
+  const bar = document.getElementById('shellbar');
+  if (!bar) return;
+  const set = () => document.documentElement.style.setProperty('--shellbar-h', `${bar.offsetHeight}px`);
+  set();
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(set).observe(bar);
+}
+
 async function start(fresh = false) {
+  trackShellbar();
   status('Cargando base de datos de la demo…');
   await boot(fresh);
   document.getElementById('boot')!.hidden = true;
