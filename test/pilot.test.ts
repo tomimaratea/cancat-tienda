@@ -106,7 +106,7 @@ describe('piloto: cambio de vendedor o condiciones antes de cobrar', () => {
     const a = pendingAttempt(ctx, id);
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
     const seen = conditionsKey(order(ctx, id));
-    run(ctx.db, 'UPDATE orders SET shipping_cents = shipping_cents + 100, total_cents = total_cents + 100 WHERE id = ?', id);
+    run(ctx.db, "UPDATE orders SET delivery_estimate = 'Llega en 5 a 7 días hábiles.' WHERE id = ?", id);
     await expect(payAndConfirm(ctx, id, true, buyer(), seen)).rejects.toThrow(CONDITIONS_CHANGED_MESSAGE);
     expect(order(ctx, id).payment_status).toBe('no_iniciado');
     expect(get<any>(ctx.db, "SELECT COUNT(*) n FROM order_events WHERE order_id = ? AND type = 'condiciones_cambiaron_antes_de_cobrar'", id).n).toBe(1);
@@ -190,5 +190,93 @@ describe('piloto: puntaje', () => {
     // Un caso "a determinar" no cuenta hasta revisarlo.
     registerIssue(ctx, { orderId: id, kind: 'reclamo', reasonCode: 'otro', detail: 'sin evidencia todavía', by: 'cancat' });
     expect(collectMetrics(ctx, a.merchant_id, cfg).attributableIncidents).toBe(once.attributableIncidents);
+  });
+});
+
+describe('piloto: envío con peso y medidas', () => {
+  it('sin peso y medidas no se inventa el envío por operador; las piedras arrancan con retiro', async () => {
+    const ctx = setup();
+    const app = createApp(ctx, { adminToken: 'x' });
+    // Con datos (simulados y rotulados) el operador cotiza por peso facturable.
+    const p = get<any>(ctx.db, "SELECT * FROM products WHERE id = 'p-silica-lavanda-38'");
+    expect(p.package_source).toBe('simulado');
+    const prod = await request(app).get('/producto/p-silica-lavanda-38');
+    expect(prod.text).toMatch(/Peso y medidas<\/dt><dd>1,8 kg · 30 × 20 × 12 cm <span class="badge sim">simulado/);
+
+    // Piedras: el checkout arranca con retiro seleccionado.
+    const add = await request(app).post('/carrito/agregar').type('form').send({ productId: 'p-silica-lavanda-38', quantity: 1 });
+    const cart = ([] as string[]).concat(add.headers['set-cookie']).find((c) => c.startsWith('cart='))!.split(';')[0];
+    const co = await request(app).get('/checkout').set('Cookie', cart);
+    expect(co.text).toMatch(/value="retiro" checked/);
+    expect(co.text).toMatch(/te sugerimos retiro en local/);
+
+    // Sin peso ni medidas, ningún comercio tercerizado es elegible para envío.
+    run(ctx.db, 'UPDATE products SET weight_grams = NULL, package_source = NULL');
+    const { id } = await placeOrder(ctx);
+    const run1 = get<any>(ctx.db, 'SELECT evaluation_json FROM assignment_runs WHERE order_id = ? ORDER BY id LIMIT 1', id);
+    const cands = JSON.parse(run1.evaluation_json).candidatos as any[];
+    const terc = all<any>(ctx.db, "SELECT id FROM merchants WHERE delivery_mode = 'tercerizada' AND is_operator = 0").map((m) => m.id);
+    expect(terc.length).toBeGreaterThan(0);
+    for (const c of cands.filter((c) => terc.includes(c.merchantId))) {
+      const chk = c.checks.find((k: any) => k.name === 'logistica_disponible');
+      expect(chk.ok).toBe(false); expect(chk.detail).toMatch(/Faltan peso y medidas/);
+    }
+    const a = pendingAttempt(ctx, id);
+    if (a) expect(terc).not.toContain(a.merchant_id);
+  });
+});
+
+describe('piloto: revisión de casos sin responsable', () => {
+  it('se asigna revisor, vence a las 48 h y cada reclasificación guarda evidencia, autor y fecha', async () => {
+    const ctx = setup();
+    const app = createApp(ctx, { adminToken: 'tok' });
+    const login = await request(app).post('/admin/entrar').type('form').send({ token: 'tok' });
+    const admin = ([] as string[]).concat(login.headers['set-cookie']).map((c) => c.split(';')[0]).join('; ');
+    const { id } = await placeOrder(ctx);
+    const a = pendingAttempt(ctx, id);
+    await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
+    await payAndConfirm(ctx, id, true, buyer());
+    const issueId = registerIssue(ctx, { orderId: id, kind: 'reclamo', reasonCode: 'otro', detail: 'el comprador dice que faltó una bolsa', by: 'cancat' });
+
+    let page = await request(app).get('/admin/incidencias').set('Cookie', admin);
+    expect(page.text).toMatch(/A revisar · plazo/);
+    expect(page.text).toMatch(/Revisor: <em>sin asignar<\/em>/);
+
+    await request(app).post('/admin/incidencias/asignar').set('Cookie', admin).type('form').send({ source: 'incidencia', id: issueId, assignee: 'Revisora Demo' });
+    expect(get<any>(ctx.db, 'SELECT review_assignee FROM order_issues WHERE id = ?', issueId).review_assignee).toBe('Revisora Demo');
+    ctx.clock.advanceMinutes(49 * 60);
+    page = await request(app).get('/admin/incidencias').set('Cookie', admin);
+    expect(page.text).toMatch(/Revisión vencida/);
+    expect(page.text).toMatch(/Revisor: Revisora Demo/);
+
+    const cfg = getActiveConfig(ctx).cfg;
+    const before = collectMetrics(ctx, a.merchant_id, cfg).attributableIncidents;
+    // Sin autor no se puede reclasificar.
+    await request(app).post('/admin/incidencias/reclasificar').set('Cookie', admin).type('form').send({ source: 'incidencia', id: issueId, responsible: 'comercio', note: 'foto del remito', by: '' });
+    expect(get<any>(ctx.db, 'SELECT COUNT(*) n FROM issue_reviews').n).toBe(0);
+    await request(app).post('/admin/incidencias/reclasificar').set('Cookie', admin).type('form').send({ source: 'incidencia', id: issueId, responsible: 'comercio', note: 'foto del remito', by: 'Revisora Demo' });
+    await request(app).post('/admin/incidencias/reclasificar').set('Cookie', admin).type('form').send({ source: 'incidencia', id: issueId, responsible: 'operador_logistico', note: 'el operador reconoció la pérdida', by: 'Otro Revisor' });
+    const hist = all<any>(ctx.db, 'SELECT * FROM issue_reviews WHERE ref_id = ? ORDER BY id', issueId);
+    expect(hist.map((h) => [h.before, h.after, h.reviewer])).toEqual([['a_determinar', 'comercio', 'Revisora Demo'], ['comercio', 'operador_logistico', 'Otro Revisor']]);
+    expect(hist.every((h) => h.evidence && h.created_at)).toBe(true);
+    expect(collectMetrics(ctx, a.merchant_id, cfg).attributableIncidents).toBe(before); // terminó sin cargo al comercio
+    page = await request(app).get('/admin/incidencias').set('Cookie', admin);
+    expect(page.text).toMatch(/Evidencia: el operador reconoció la pérdida/);
+    expect(page.text).not.toMatch(/Revisión vencida/);
+  });
+
+  it('el cupo por franja se edita desde el panel, queda auditado y se puede quitar', async () => {
+    const ctx = setup();
+    const app = createApp(ctx, { adminToken: 'tok' });
+    const login = await request(app).post('/admin/entrar').type('form').send({ token: 'tok' });
+    const admin = ([] as string[]).concat(login.headers['set-cookie']).map((c) => c.split(';')[0]).join('; ');
+    const ficha = await request(app).get('/admin/comercios/m-demo-garin').set('Cookie', admin);
+    expect(ficha.text).toMatch(/Pedidos abiertos a la vez:/);
+    expect(ficha.text).toMatch(/Cupo por franja de 4 h:<\/strong> 3/);
+    await request(app).post('/admin/comercios/m-demo-garin/cupo').set('Cookie', admin).type('form').send({ ordersPerSlot: '1' });
+    expect(get<any>(ctx.db, "SELECT orders_per_slot FROM merchants WHERE id = 'm-demo-garin'").orders_per_slot).toBe(1);
+    expect(get<any>(ctx.db, "SELECT COUNT(*) n FROM admin_audit WHERE action = 'cupo_por_franja'").n).toBe(1);
+    await request(app).post('/admin/comercios/m-demo-garin/cupo').set('Cookie', admin).type('form').send({ ordersPerSlot: '' });
+    expect(get<any>(ctx.db, "SELECT orders_per_slot FROM merchants WHERE id = 'm-demo-garin'").orders_per_slot).toBeNull();
   });
 });

@@ -4,6 +4,7 @@ import { all } from '../db/index.js';
 import { ORDER_STATUS, STATUS_LABEL } from '../domain/states.js';
 import { parsePesos } from './catalog.js';
 import { kindLabel, reasonLabel, responsibleLabel } from './issues.js';
+import { getActiveConfig } from './scores.js';
 
 /**
  * Filtros internos de CanCat para pedidos y eventos de falta (rechazos, faltantes de stock,
@@ -175,6 +176,14 @@ export interface IssueEvent {
   /** El comercio declaró una causa ajena y CanCat todavía no lo revisó. */
   pendingReview: boolean;
   reviewed: { by: string; at: string; note: string } | null;
+  /** Caso sin responsable firme (a determinar, o causa ajena declarada) que CanCat debe revisar. */
+  needsReview: boolean;
+  /** Revisor interno asignado y plazo de revisión (issueReviewHours desde el evento). */
+  assignee: string | null;
+  dueAt: string | null;
+  overdue: boolean;
+  /** Reclasificaciones con evidencia, autor y fecha. */
+  history: { before: string | null; after: string; evidence: string; reviewer: string; at: string }[];
   detail: string | null;
   amountCents: number;
   orderStatus: string;
@@ -189,6 +198,18 @@ export function listIssueEvents(ctx: Ctx, f: OpsFilters): IssueEvent[] {
   const merchants = new Map(all<any>(db, 'SELECT id, trade_name FROM merchants').map((m) => [m.id, m.trade_name]));
   const reasonResp = new Map(all<any>(db, 'SELECT code, responsible FROM issue_reasons').map((r) => [r.code, r.responsible as Responsible]));
   const events: IssueEvent[] = [];
+  const reviewHours = getActiveConfig(ctx).cfg.issueReviewHours ?? 48;
+  const nowMs = ctx.clock.now().getTime();
+  const hist = new Map<string, IssueEvent['history']>();
+  for (const h of all<any>(db, 'SELECT * FROM issue_reviews ORDER BY id')) {
+    const k = `${h.source}:${h.ref_id}`;
+    hist.set(k, [...(hist.get(k) ?? []), { before: h.before, after: h.after, evidence: h.evidence, reviewer: h.reviewer, at: h.created_at }]);
+  }
+  const review = (source: 'intento' | 'incidencia', id: number, at: string, responsible: Responsible, pending: boolean, reviewedAt: string | null, assignee: string | null) => {
+    const needs = !reviewedAt && (pending || responsible === 'a_determinar');
+    const due = needs ? new Date(Date.parse(at) + reviewHours * 3600_000).toISOString() : null;
+    return { needsReview: needs, assignee: assignee ?? null, dueAt: due, overdue: !!due && nowMs > Date.parse(due), history: hist.get(`${source}:${id}`) ?? [] };
+  };
   const base = (o: any) => ({
     orderId: o.id, publicCode: o.public_code, amountCents: o.amount_cents, orderStatus: o.status,
     deliveryState: o.delivery_state, isSimulation: !!o.is_simulation,
@@ -205,6 +226,7 @@ export function listIssueEvents(ctx: Ctx, f: OpsFilters): IssueEvent[] {
       reasonCode: a.reason_code, responsible,
       pendingReview: a.outcome !== 'sin_respuesta' && responsible !== 'comercio' && !a.reviewed_at,
       reviewed: a.reviewed_at ? { by: a.reviewed_by, at: a.reviewed_at, note: a.review_note } : null,
+      ...review('intento', a.id, a.responded_at ?? a.offered_at, responsible, a.outcome !== 'sin_respuesta' && responsible !== 'comercio' && !a.reviewed_at, a.reviewed_at, a.review_assignee),
       detail: a.reason ?? null, ...base(o),
     });
   }
@@ -219,6 +241,7 @@ export function listIssueEvents(ctx: Ctx, f: OpsFilters): IssueEvent[] {
       reasonCode: i.reason_code, responsible: i.responsible,
       pendingReview: String(i.declared_by).startsWith('comercio:') && i.responsible !== 'comercio' && !i.reviewed_at,
       reviewed: i.reviewed_at ? { by: i.reviewed_by, at: i.reviewed_at, note: i.review_note } : null,
+      ...review('incidencia', i.id, i.created_at, i.responsible, String(i.declared_by).startsWith('comercio:') && i.responsible !== 'comercio' && !i.reviewed_at, i.reviewed_at, i.review_assignee),
       detail: i.detail, ...base(o),
     });
   }
@@ -234,7 +257,7 @@ export function listIssueEvents(ctx: Ctx, f: OpsFilters): IssueEvent[] {
       source: 'pedido', id: o.id, at: o.updated_at, kind: 'cancelacion',
       merchantId: o.assigned_merchant_id, merchantName: o.trade_name ?? null,
       reasonCode: code, responsible: responsible === 'comercio' ? 'a_determinar' : responsible,
-      pendingReview: false, reviewed: null, detail: null, ...base(o),
+      pendingReview: false, reviewed: null, needsReview: false, assignee: null, dueAt: null, overdue: false, history: [], detail: null, ...base(o),
     });
   }
 
@@ -278,6 +301,8 @@ export function summarizeEvents(ctx: Ctx, events: IssueEvent[]) {
     byResponsible: count((e) => e.responsible).map(([code, n]) => ({ code, label: responsibleLabel(code), n })),
     byKind: count((e) => e.kind).map(([code, n]) => ({ code, label: kindLabel(code), n })),
     byMerchant: [...byMerchant.entries()].map(([id, r]) => ({ id, ...r })).sort((a, b) => b.attributable - a.attributable || b.other - a.other),
+    needsReview: events.filter((e) => e.needsReview).length,
+    overdue: events.filter((e) => e.overdue).length,
     pendingReview: events.filter((e) => e.pendingReview).length,
   };
 }

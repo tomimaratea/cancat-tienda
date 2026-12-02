@@ -132,12 +132,16 @@ export function pickupAlternativeAvailable(ctx: Ctx, orderId: string): boolean {
 }
 
 /** Para envíos: flota propia del comercio o cotización del operador logístico. */
-export function logisticsFor(ctx: Ctx, m: any, order: any, pc: any, items: { quantity: number }[]) {
+export function logisticsFor(ctx: Ctx, m: any, order: any, pc: any, items: { product_id?: string; quantity: number }[], destAddress?: string | null) {
   if (order.delivery_method !== 'envio') return { ok: true, detail: 'retiro en local', costCents: 0 };
   if (m.delivery_mode === 'propia') return { ok: true, detail: 'flota propia del comercio', costCents: m.shipping_cost_cents as number };
+  const packages = items.map((i) => {
+    const p = get<any>(ctx.db, 'SELECT weight_grams, length_cm, width_cm, height_cm FROM products WHERE id = ?', i.product_id ?? '');
+    return { productId: i.product_id ?? '?', quantity: i.quantity, weightGrams: p?.weight_grams ?? null, lengthCm: p?.length_cm ?? null, widthCm: p?.width_cm ?? null, heightCm: p?.height_cm ?? null };
+  });
   const q = ctx.logistics.quote({
-    originLat: m.lat, originLng: m.lng, destLat: pc?.lat ?? null, destLng: pc?.lng ?? null,
-    units: items.reduce((a, i) => a + i.quantity, 0),
+    originLat: m.lat, originLng: m.lng, destLat: pc?.lat ?? null, destLng: pc?.lng ?? null, destAddress: destAddress ?? null,
+    units: items.reduce((a, i) => a + i.quantity, 0), packages,
   });
   if (q.result === 'ok') return { ok: true, detail: `${ctx.logistics.name}: ${q.costCents / 100} ARS`, costCents: q.costCents };
   return { ok: false, detail: `${ctx.logistics.name}: ${q.detail}`, costCents: 0 };

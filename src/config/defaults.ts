@@ -164,6 +164,8 @@ export interface AssignmentConfig {
    * PENDIENTE de validación legal y fiscal: cambia quién vende y factura.
    */
   cancatFallbackMinutes: number;
+  /** Horas que tiene el revisor interno para resolver un caso sin responsable (a determinar). */
+  issueReviewHours?: number;
 }
 
 export const DEFAULT_ASSIGNMENT_CONFIG: AssignmentConfig = {
@@ -197,6 +199,7 @@ export const DEFAULT_ASSIGNMENT_CONFIG: AssignmentConfig = {
   newMerchantThresholdOffers: 10,
   newMerchantZoneRadiusKm: 5,
   cancatFallbackMinutes: 0,
+  issueReviewHours: 48,
 };
 
 /**
@@ -237,6 +240,8 @@ export const STORE_CONFIG = {
    * público. Mientras sea true, la tienda los rotula "Precio de referencia".
    */
   pricesAreReference: true,
+  /** Categorías que arrancan con retiro en local como opción inicial (bultos pesados; envío a confirmar). */
+  pickupFirstCategories: ['Piedras sílicas', 'Aglomerantes'] as string[],
   /**
    * Solo en modo demo: si nadie responde la oferta desde la vista Comercio, el comercio ficticio
    * la acepta solo después de estos segundos, para que el recorrido del comprador no quede

@@ -8,7 +8,7 @@ import { describeAttemptsForAdmin, processTimeouts } from '../../services/assign
 import { money } from '../../services/core.js';
 import { alternativeNoticeAvailable, alternativeNoticeRequest, notifyAlternative } from '../../services/orders.js';
 import { resolveTicket } from '../../services/customer-care.js';
-import { IssueError, kindLabel, listReasons, reclassify, registerIssue, responsibleLabel, saveReason } from '../../services/issues.js';
+import { assignReviewer, IssueError, kindLabel, listReasons, reclassify, registerIssue, responsibleLabel, saveReason } from '../../services/issues.js';
 import { activeOpsFilters, DELIVERY_STATES, filterOrders, FILTER_KEYS, listIssueEvents, OpsFilters, parseOpsFilters, summarizeEvents, toQuery } from '../../services/ops-filters.js';
 import { explainScore } from '../../domain/scoring.js';
 import { fallbackMinutes, OFFER_REASON, onboardingConfig, onboardingSummary } from '../../services/onboarding.js';
@@ -259,6 +259,7 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
       ${events.length === 0 ? html`<div class="card empty"><h2>No hay eventos con estos filtros</h2><p class="muted">Quitá algún filtro o ampliá el rango de fechas.</p><p><a class="btn secondary" href="/admin/incidencias">Ver todos</a></p></div>` : html`
       <div class="tiles">
         ${sum.byResponsible.map((x) => html`<div class="card tile"><div class="small muted">${x.label}</div><div class="kpi">${x.n}</div><div class="small muted">${Math.round((x.n / sum.total) * 100)} % de los eventos</div></div>`)}
+        <div class="card tile"><div class="small muted">Para revisar (sin responsable firme)</div><div class="kpi">${sum.needsReview}</div><div class="small ${sum.overdue ? 'warn' : 'muted'}">${sum.overdue} con el plazo de ${getActiveConfig(ctx).cfg.issueReviewHours ?? 48} h vencido · no cuentan en el puntaje hasta revisarlos</div></div>
         <div class="card tile"><div class="small muted">Declarados por el comercio, a revisar</div><div class="kpi">${sum.pendingReview}</div><div class="small muted">causa ajena declarada, sin revisión</div></div>
       </div>
       <div class="grid-wide">
@@ -276,9 +277,16 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
         <td class="small">${reasonLabel(ctx, e.reasonCode)}${e.detail ? html`<br><span class="muted">${e.detail}</span>` : ''}</td>
         <td>${respBadge(e.responsible)}${e.pendingReview ? html`<br><span class="small warn">Declarado por el comercio</span>` : ''}</td>
         <td class="small">${money(e.amountCents)}</td>
-        <td class="small">${e.reviewed ? html`${e.reviewed.by} · ${fmtDate(e.reviewed.at)}<br><span class="muted">${e.reviewed.note}</span>` : ''}
+        <td class="small">${e.needsReview ? html`<span class="${e.overdue ? 'warn' : ''}">${e.overdue ? 'Revisión vencida' : 'A revisar'} · plazo ${fmtDate(e.dueAt)}</span><br>Revisor: ${e.assignee ?? html`<em>sin asignar</em>`}
+            <details><summary>${e.assignee ? 'Cambiar revisor' : 'Asignar revisor'}</summary><form method="post" action="/admin/incidencias/asignar">
+              <input type="hidden" name="source" value="${e.source}"><input type="hidden" name="id" value="${String(e.id)}"><input type="hidden" name="back" value="${back}">
+              <label for="ra-${e.source}-${String(e.id)}">Revisor interno</label><input id="ra-${e.source}-${String(e.id)}" name="assignee" required value="${e.assignee ?? ''}">
+              <p><button class="secondary">Asignar</button></p></form></details>` : ''}
+          ${e.history.length ? html`<ul class="small" style="margin:4px 0;padding-left:16px">${e.history.map((h) => html`<li>${fmtDate(h.at)} · ${h.reviewer}: ${responsibleLabel(h.before)} → ${responsibleLabel(h.after)}<br><span class="muted">Evidencia: ${h.evidence}</span></li>`)}</ul>`
+            : e.reviewed ? html`${e.reviewed.by} · ${fmtDate(e.reviewed.at)}<br><span class="muted">${e.reviewed.note}</span>` : ''}
           ${e.source !== 'pedido' && e.kind !== 'sin_respuesta' ? html`<details><summary>Reclasificar</summary><form method="post" action="/admin/incidencias/reclasificar">
             <input type="hidden" name="source" value="${e.source}"><input type="hidden" name="id" value="${String(e.id)}"><input type="hidden" name="back" value="${back}">
+            <label for="rb-${e.source}-${String(e.id)}">Quién revisa</label><input id="rb-${e.source}-${String(e.id)}" name="by" required value="${e.assignee ?? ''}">
             <label for="rr-${e.source}-${String(e.id)}">Responsable</label><select id="rr-${e.source}-${String(e.id)}" name="responsible">${Object.entries(RESPONSIBLES).map(([k, v]) => html`<option value="${k}" ${sel(e.responsible === k)}>${v}</option>`)}</select>
             <label for="rn-${e.source}-${String(e.id)}">Evidencia</label><input id="rn-${e.source}-${String(e.id)}" name="note" required>
             <p><button class="secondary">Guardar</button></p></form></details>` : ''}</td></tr>`)}
@@ -290,7 +298,19 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
     const dest = back.startsWith('/admin/') ? back : '/admin/incidencias';
     try {
       const source = req.body.source === 'intento' ? 'intento' : 'incidencia';
-      reclassify(ctx, source, Number(req.body.id), String(req.body.responsible) as Responsible, String(req.body.note ?? ''), 'admin');
+      reclassify(ctx, source, Number(req.body.id), String(req.body.responsible) as Responsible, String(req.body.note ?? ''), String(req.body.by ?? ''));
+      res.redirect(303, dest);
+    } catch (e) {
+      if (!(e instanceof IssueError)) throw e;
+      res.redirect(303, `${dest}${dest.includes('?') ? '&' : '?'}msg=${encodeURIComponent(e.message)}`);
+    }
+  });
+
+  r.post('/incidencias/asignar', (req, res) => {
+    const back = String(req.body.back ?? '');
+    const dest = back.startsWith('/admin/') ? back : '/admin/incidencias';
+    try {
+      assignReviewer(ctx, req.body.source === 'intento' ? 'intento' : 'incidencia', Number(req.body.id), String(req.body.assignee ?? ''));
       res.redirect(303, dest);
     } catch (e) {
       if (!(e instanceof IssueError)) throw e;
@@ -457,7 +477,7 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
         return html`<tr><td><a href="/admin/comercios/${m.id}">${m.trade_name}</a>${m.is_demo ? html` <span class="badge sim">ficticio</span>` : ''}</td>
           <td class="small">${m.legal_name}<br>${m.cuit} · ${m.iva_condition}<br>${m.legal_address}</td>
           <td><form method="post" action="/admin/comercios/${m.id}/estado"><select name="status" aria-label="Estado">${['pendiente_alta', 'activo', 'suspendido', 'baja'].map((st) => html`<option ${st === m.status ? 'selected' : ''}>${st}</option>`)}</select> <button class="secondary">Guardar</button></form></td>
-          <td class="small">${cps}<br>Radio ${m.coverage_radius_km} km · Capacidad ${m.daily_capacity}/día</td>
+          <td class="small">${cps}<br>Radio ${m.coverage_radius_km} km · ${m.daily_capacity} abiertos a la vez${m.orders_per_slot ? ` · cupo ${m.orders_per_slot} por franja` : ''}</td>
           <td>${s ? html`${s.score}<br><span class="small muted">${fmtDate(s.computed_at)}</span>` : '-'}</td>
           <td class="small">${ob.opportunities} ofertas${ob.arranque ? ` (${ob.arranque} por arranque)` : ''}<br>${ob.isNew ? html`<span class="badge">Nuevo</span> ${ob.evaluable.total}/${ob.threshold} evaluables` : html`Compite por puntaje`}</td>
           <td class="small">${m.wholesale_tier ?? '-'} · ${money(m.wholesale_volume_12m_cents)}</td></tr>`;
@@ -468,6 +488,17 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
   r.post('/comercios/recalcular', (_req, res) => {
     recalculateAll(ctx);
     res.redirect(303, '/admin/comercios');
+  });
+
+  r.post('/comercios/:id/cupo', (req, res) => {
+    const raw = String(req.body.ordersPerSlot ?? '').trim();
+    const n = raw === '' ? null : Number(raw);
+    if (n === null || (Number.isInteger(n) && n >= 1 && n <= 99)) {
+      const before = get<any>(ctx.db, 'SELECT orders_per_slot FROM merchants WHERE id = ?', req.params.id);
+      run(ctx.db, 'UPDATE merchants SET orders_per_slot = ?, updated_at = ? WHERE id = ?', n, ctx.clock.now().toISOString(), req.params.id);
+      run(ctx.db, 'INSERT INTO admin_audit (action, detail, created_at) VALUES (?, ?, ?)', 'cupo_por_franja', JSON.stringify({ merchant_id: req.params.id, antes: before?.orders_per_slot ?? null, ahora: n }), ctx.clock.now().toISOString());
+    }
+    res.redirect(303, `/admin/comercios/${req.params.id}`);
   });
 
   r.post('/comercios/:id/estado', (req, res) => {
@@ -530,7 +561,13 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
         <h3>Comercio nuevo y oportunidades</h3>
         ${onboardingBlock(m.id, active.cfg)}</div>
       <div class="card"><h2>Datos y operación</h2><p class="small">${m.legal_name} · CUIT ${m.cuit} · ${m.iva_condition}<br>${m.legal_address}</p>
-        <p class="small">Envío: ${m.offers_delivery ? `sí, ${money(m.shipping_cost_cents)}, ${m.delivery_days_min}-${m.delivery_days_max} días hábiles` : 'no'} · Retiro: ${m.offers_pickup ? `sí, ${m.pickup_ready_hours} h` : 'no'} · Capacidad diaria: ${m.daily_capacity}</p>
+        <p class="small">Envío: ${m.offers_delivery ? `sí, ${money(m.shipping_cost_cents)}, ${m.delivery_days_min}-${m.delivery_days_max} días hábiles` : 'no'} · Retiro: ${m.offers_pickup ? `sí, ${m.pickup_ready_hours} h` : 'no'}</p>
+        <h3>Capacidad</h3>
+        <p class="small">Son dos límites distintos. <strong>Pedidos abiertos a la vez:</strong> ${m.daily_capacity} (aceptados en las últimas 24 h que todavía no se entregaron ni cancelaron). <strong>Cupo por franja de ${active.cfg.capacitySlotHours ?? 4} h:</strong> ${m.orders_per_slot ?? 'sin límite'} (pedidos aceptados dentro de la misma franja horaria).</p>
+        <form method="post" action="/admin/comercios/${m.id}/cupo" class="row" style="align-items:end">
+          <div><label for="slot" style="margin-top:0">Cupo por franja (vacío = sin límite)</label><input id="slot" name="ordersPerSlot" type="number" min="1" max="99" value="${m.orders_per_slot ?? ''}" style="width:110px"></div>
+          <button class="secondary">Guardar cupo</button></form>
+        <p class="small muted">El largo de la franja se cambia en Configuración (capacitySlotHours).</p>
         <p class="small">Capacitaciones ${comp?.trainings_completed ?? 0}/${comp?.trainings_required ?? 0} · Auditoría de marca ${comp?.brand_audit_items_passed ?? 0}/${comp?.brand_audit_items_total ?? 0} (${fmtDate(comp?.audited_at)})${comp?.evidence_note ? ` · ${comp.evidence_note}` : ''}</p>
         <p class="small muted">Programa mayorista (no afecta la asignación): ${m.wholesale_tier ?? '-'} · ${money(m.wholesale_volume_12m_cents)}</p></div></div>
       ${last && why ? html`<h2>Componentes y motivos</h2>

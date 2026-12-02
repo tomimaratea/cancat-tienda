@@ -2,7 +2,7 @@ import { STORE_CONFIG } from '../config/defaults.js';
 import { Ctx } from '../context.js';
 import { all, get, run, tx } from '../db/index.js';
 import { CANCEL_REASON, INVOICE_STATUS, ORDER_STATUS, PAYMENT_STATUS } from '../domain/states.js';
-import { offerNext, releaseReservations } from './assignment.js';
+import { logisticsFor, offerNext, releaseReservations } from './assignment.js';
 import { logEvent, money, newCode, newId, newToken, queueEmailOnce, transition } from './core.js';
 import { registerIssue, resolveReason } from './issues.js';
 import { checkDeliveryCode, newDeliveryCode } from './delivery.js';
@@ -42,7 +42,7 @@ export function getCart(ctx: Ctx, cartId: string | undefined) {
   if (!cartId) return { items: [] as any[], subtotal: 0 };
   const items = all<any>(
     ctx.db,
-    `SELECT p.id, p.name, p.presentation, p.price_cents, c.quantity, p.price_cents * c.quantity AS line_cents
+    `SELECT p.id, p.name, p.presentation, p.price_cents, p.category, c.quantity, p.price_cents * c.quantity AS line_cents
        FROM cart_items c JOIN products p ON p.id = c.product_id WHERE c.cart_id = ? ORDER BY p.name`,
     cartId,
   );
@@ -270,6 +270,10 @@ export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: bo
   if ([PAYMENT_STATUS.AUTORIZADO, PAYMENT_STATUS.CAPTURADO].includes(order.payment_status)) {
     throw new PaymentFlowError('El pago ya está en proceso.');
   }
+  // Envío por operador: se vuelve a cotizar con el domicilio real antes de cobrar. El domicilio
+  // va solo al operador; los comercios candidatos nunca lo vieron. Si cambia, se reconfirma.
+  const requote = requoteShipping(ctx, order);
+  if (requote) throw new PaymentFlowError(requote);
 
   const gw = ctx.payments;
   const record = (operation: string, result: string, reference?: string | null, detail?: string) =>
@@ -584,6 +588,29 @@ export function merchantOrders(ctx: Ctx, merchantId: string) {
  * Condiciones que el comprador vio antes de pagar: vendedor, importes, modalidad y plazo.
  * Si cambian entre que se muestran y el cobro, hay que volver a confirmarlas.
  */
+/**
+ * Recotiza el envío tercerizado con el domicilio del comprador. Devuelve un mensaje si no se
+ * puede cobrar todavía (cambió el costo o no hay cotización confiable), o null si sigue igual.
+ */
+export function requoteShipping(ctx: Ctx, order: any): string | null {
+  if (order.delivery_method !== 'envio' || !order.assigned_merchant_id) return null;
+  const m = get<any>(ctx.db, 'SELECT * FROM merchants WHERE id = ?', order.assigned_merchant_id);
+  if (!m || m.delivery_mode !== 'tercerizada') return null;
+  const addr = get<any>(ctx.db, 'SELECT street_address FROM order_buyers WHERE order_id = ?', order.id)?.street_address ?? null;
+  const pc = get<any>(ctx.db, 'SELECT * FROM postal_codes WHERE code = ?', order.postal_code);
+  const items = all<any>(ctx.db, 'SELECT product_id, quantity FROM order_items WHERE order_id = ?', order.id);
+  const q = logisticsFor(ctx, m, order, pc, items, addr);
+  if (!q.ok) {
+    logEvent(ctx, order.id, 'envio_sin_cotizacion_confiable', 'sistema', { detalle: q.detail });
+    return 'No pudimos confirmar el costo de envío a tu domicilio, así que no cobramos nada. Podés cancelar este pedido y elegir retiro en local.';
+  }
+  if (q.costCents === order.shipping_cents) return null;
+  const total = order.subtotal_cents - order.discount_cents + q.costCents;
+  run(ctx.db, 'UPDATE orders SET shipping_cents = ?, total_cents = ?, updated_at = ? WHERE id = ?', q.costCents, total, ctx.clock.now().toISOString(), order.id);
+  logEvent(ctx, order.id, 'envio_recotizado', 'sistema', { antes: order.shipping_cents, ahora: q.costCents });
+  return CONDITIONS_CHANGED_MESSAGE;
+}
+
 export function conditionsKey(o: any): string {
   return [o.assigned_merchant_id ?? '', o.subtotal_cents, o.discount_cents, o.shipping_cents ?? '', o.total_cents ?? '', o.delivery_method, o.delivery_estimate ?? ''].join('|');
 }

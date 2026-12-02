@@ -112,8 +112,26 @@ export function registerIssue(ctx: Ctx, input: IssueInput): number {
 }
 
 /** CanCat reclasifica el responsable de un caso con una nota de evidencia. Queda auditado. */
+/** Asigna el caso a un revisor interno de CanCat (queda auditado). */
+export function assignReviewer(ctx: Ctx, source: 'intento' | 'incidencia', id: number, reviewer: string, by = 'admin') {
+  const name = reviewer.trim();
+  if (!name) throw new IssueError('Indicá quién revisa el caso.');
+  const table = source === 'intento' ? 'assignment_attempts' : 'order_issues';
+  const row = get<any>(ctx.db, `SELECT id, review_assignee FROM ${table} WHERE id = ?`, id);
+  if (!row) throw new IssueError('Caso inexistente');
+  run(ctx.db, `UPDATE ${table} SET review_assignee = ? WHERE id = ?`, name, id);
+  run(ctx.db, 'INSERT INTO admin_audit (action, detail, by, created_at) VALUES (?, ?, ?, ?)', 'asignar_revisor',
+    JSON.stringify({ source, id, antes: row.review_assignee ?? null, ahora: name }), by, ctx.clock.now().toISOString());
+}
+
+/** Historial de reclasificaciones de un caso (evidencia, autor y fecha). */
+export function reviewHistory(ctx: Ctx, source: 'intento' | 'incidencia', id: number) {
+  return all<any>(ctx.db, 'SELECT * FROM issue_reviews WHERE source = ? AND ref_id = ? ORDER BY id', source, id);
+}
+
 export function reclassify(ctx: Ctx, source: 'intento' | 'incidencia', id: number, responsible: Responsible, note: string, by: string) {
   if (!isResponsible(responsible)) throw new IssueError('Responsable inválido.');
+  if (!by.trim()) throw new IssueError('Indicá quién hace la revisión.');
   if (!note.trim()) throw new IssueError('Dejá una nota con la evidencia de la reclasificación.');
   const now = ctx.clock.now().toISOString();
   tx(ctx.db, () => {
@@ -121,12 +139,14 @@ export function reclassify(ctx: Ctx, source: 'intento' | 'incidencia', id: numbe
       const a = get<any>(ctx.db, "SELECT * FROM assignment_attempts WHERE id = ? AND outcome IN ('rechazado','sin_stock','sin_respuesta')", id);
       if (!a) throw new IssueError('Intento inexistente');
       run(ctx.db, 'UPDATE assignment_attempts SET responsible = ?, reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ?', responsible, by, now, note, id);
+      run(ctx.db, 'INSERT INTO issue_reviews (source, ref_id, order_id, before, after, evidence, reviewer, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', 'intento', id, a.order_id, a.responsible ?? null, responsible, note.trim(), by, now);
       logEvent(ctx, a.order_id, 'reclasificacion', by, { intento: id, merchant_id: a.merchant_id, antes: a.responsible, responsable: responsible, nota: note });
     } else {
       const i = get<any>(ctx.db, 'SELECT * FROM order_issues WHERE id = ?', id);
       if (!i) throw new IssueError('Incidencia inexistente');
       if (responsible === 'comercio' && !i.merchant_id) throw new IssueError('El pedido no tiene comercio asignado.');
       run(ctx.db, 'UPDATE order_issues SET responsible = ?, reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ?', responsible, by, now, note, id);
+      run(ctx.db, 'INSERT INTO issue_reviews (source, ref_id, order_id, before, after, evidence, reviewer, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', 'incidencia', id, i.order_id, i.responsible, responsible, note.trim(), by, now);
       logEvent(ctx, i.order_id, 'reclasificacion', by, { incidencia: id, merchant_id: i.merchant_id, antes: i.responsible, responsable: responsible, nota: note });
     }
   });

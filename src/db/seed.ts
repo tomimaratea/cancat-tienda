@@ -101,6 +101,15 @@ export const COUPONS: [string, string, string][] = [
   ['PUERTOS', 'Puertos', 'Puertos'],
 ];
 
+/** Peso (g) y medidas (cm) SIMULADOS por categoría para la demo. No son datos reales. */
+const SIMULATED_PACKAGE: Record<string, [number, number, number, number]> = {
+  'Piedras sílicas': [1800, 30, 20, 12], Aglomerantes: [4000, 35, 25, 10], 'Paños': [900, 30, 20, 10],
+  Snacks: [150, 20, 12, 4], 'Juguetes gato': [200, 20, 15, 8], 'Juguetes perro': [300, 25, 15, 10],
+  'Collares y pretales': [200, 20, 15, 5], Rascadores: [3500, 45, 45, 60], Literas: [1500, 50, 40, 20],
+  'Comederos y bebederos': [600, 25, 25, 15], Higiene: [400, 25, 15, 10], Camas: [1500, 60, 50, 15],
+  Transportadoras: [2500, 50, 35, 32],
+};
+
 export function seedDemo(ctx: Ctx, opts: { inventoryAgeHours?: number } = {}) {
   const db = ctx.db;
   if (get(db, 'SELECT 1 FROM merchants LIMIT 1')) return false;
@@ -124,6 +133,10 @@ export function seedDemo(ctx: Ctx, opts: { inventoryAgeHours?: number } = {}) {
       run(db, `INSERT INTO products (id, sku, name, description, species, presentation, price_cents, warranty, category, image_url, source_url)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         p.id, p.sku, p.name, p.description, p.species, p.presentation, p.priceCents, WARRANTY, p.category, p.image, p.sourceUrl);
+      // Peso y medidas: valores SIMULADOS por categoría, solo para la demo (no son datos del
+      // fabricante). Quedan rotulados como 'simulado' y deben reemplazarse antes del piloto.
+      const pk = SIMULATED_PACKAGE[p.category ?? ''];
+      if (pk) run(db, "UPDATE products SET weight_grams = ?, length_cm = ?, width_cm = ?, height_cm = ?, package_source = 'simulado' WHERE id = ?", pk[0], pk[1], pk[2], pk[3], p.id);
     }
     MERCHANTS.forEach((m, idx) => {
       const n = String(idx + 1).padStart(2, '0');
@@ -157,6 +170,8 @@ export function seedDemo(ctx: Ctx, opts: { inventoryAgeHours?: number } = {}) {
           m.id, pid, qty, invAt);
       });
     });
+    // Cupo real por franja: un comercio de la demo con límite de 3 pedidos por franja (simulado).
+    run(db, "UPDATE merchants SET orders_per_slot = 3 WHERE id = 'm-demo-garin'");
     // CanCat como vendedor directo: respaldo de última instancia (no compite en el ranking).
     // Datos legales PENDIENTES; despacho desde el centro de la zona piloto y stock simulados (demo).
     run(db, `INSERT INTO merchants (id, is_demo, is_operator, trade_name, legal_name, cuit, iva_condition, legal_address, contact_email, contact_phone,

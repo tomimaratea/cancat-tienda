@@ -19,6 +19,10 @@ export function migrate(db: DB): DB {
   // Columnas agregadas después de la primera versión (bases ya creadas).
   const cols = new Set((db.prepare('PRAGMA table_info(products)').all() as { name: string }[]).map((c) => c.name));
   for (const c of ['category', 'image_url', 'source_url']) if (!cols.has(c)) db.exec(`ALTER TABLE products ADD COLUMN ${c} TEXT`);
+  // Peso y medidas del bulto por SKU (para cotizar el envío). null = pendiente de cargar.
+  for (const c of ['weight_grams', 'length_cm', 'width_cm', 'height_cm']) if (!cols.has(c)) db.exec(`ALTER TABLE products ADD COLUMN ${c} INTEGER`);
+  // Origen del dato: 'fabricante' (verificado), 'simulado' (demo) o null (pendiente).
+  if (!cols.has('package_source')) db.exec('ALTER TABLE products ADD COLUMN package_source TEXT');
   const ocols = new Set((db.prepare('PRAGMA table_info(orders)').all() as { name: string }[]).map((c) => c.name));
   if (!ocols.has('is_simulation')) db.exec('ALTER TABLE orders ADD COLUMN is_simulation INTEGER NOT NULL DEFAULT 0');
   if (!ocols.has('demo_completed_at')) db.exec('ALTER TABLE orders ADD COLUMN demo_completed_at TEXT');
@@ -35,7 +39,9 @@ export function migrate(db: DB): DB {
   if (!mcols.has('orders_per_slot')) db.exec('ALTER TABLE merchants ADD COLUMN orders_per_slot INTEGER');
   if (!mcols.has('is_operator')) db.exec('ALTER TABLE merchants ADD COLUMN is_operator INTEGER NOT NULL DEFAULT 0');
   const acols = new Set((db.prepare('PRAGMA table_info(assignment_attempts)').all() as { name: string }[]).map((c) => c.name));
-  for (const c of ['responsible', 'reviewed_by', 'reviewed_at', 'review_note', 'offer_reason']) if (!acols.has(c)) db.exec(`ALTER TABLE assignment_attempts ADD COLUMN ${c} TEXT`);
+  for (const c of ['responsible', 'reviewed_by', 'reviewed_at', 'review_note', 'offer_reason', 'review_assignee']) if (!acols.has(c)) db.exec(`ALTER TABLE assignment_attempts ADD COLUMN ${c} TEXT`);
+  const icols = new Set((db.prepare('PRAGMA table_info(order_issues)').all() as { name: string }[]).map((c) => c.name));
+  if (!icols.has('review_assignee')) db.exec('ALTER TABLE order_issues ADD COLUMN review_assignee TEXT');
   // Motivos: se agregan los que falten; los ya existentes conservan lo que haya editado CanCat.
   const now = new Date().toISOString();
   const ins = db.prepare(

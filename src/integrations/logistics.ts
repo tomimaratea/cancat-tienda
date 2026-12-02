@@ -10,12 +10,29 @@
  * `quote` es sincrónico porque se usa al evaluar candidatos: con un operador real se
  * implementaría con un tarifario cacheado y se confirmaría la tarifa al crear el envío.
  */
+export interface PackageLine {
+  productId: string;
+  quantity: number;
+  weightGrams: number | null;
+  lengthCm: number | null;
+  widthCm: number | null;
+  heightCm: number | null;
+}
 export interface QuoteInput {
   originLat: number;
   originLng: number;
+  /** Destino: centroide del CP al evaluar; con un operador real, el domicilio al confirmar. */
   destLat: number | null;
   destLng: number | null;
+  /** Domicilio del comprador. Solo se manda al operador, nunca a los comercios candidatos. */
+  destAddress?: string | null;
   units: number;
+  packages: PackageLine[];
+}
+
+/** Sin peso y medidas de cada producto no hay cotización confiable. */
+export function missingPackageData(packages: PackageLine[]): string[] {
+  return packages.filter((p) => !(p.weightGrams && p.lengthCm && p.widthCm && p.heightCm)).map((p) => p.productId);
 }
 export type QuoteResult =
   | { result: 'ok'; costCents: number; etaHours: number }
@@ -50,17 +67,21 @@ const haversine = (aLat: number, aLng: number, bLat: number, bLng: number) => {
   return 2 * R * Math.asin(Math.sqrt(h));
 };
 
-/** Tarifa simulada: base + por km + por bulto, cobertura hasta 20 km. Valores ficticios. */
+/** Tarifa simulada: base + por km + por kg facturable, cobertura hasta 20 km. Valores ficticios. */
 export class SimulatedLogisticsProvider implements LogisticsProvider {
   readonly name = 'logistica_simulada';
   readonly simulated = true;
   private seq = 0;
-  constructor(private tariff = { baseCents: 180000, perKmCents: 35000, perUnitCents: 10000, maxKm: 20 }) {}
+  constructor(private tariff = { baseCents: 180000, perKmCents: 35000, perKgCents: 8000, maxKm: 20 }) {}
   quote(i: QuoteInput): QuoteResult {
+    const missing = missingPackageData(i.packages);
+    if (missing.length) return { result: 'unsupported', detail: `Faltan peso y medidas de ${missing.join(', ')}` };
     if (i.destLat === null || i.destLng === null) return { result: 'no_coverage', detail: 'Destino sin geolocalizar' };
     const km = haversine(i.originLat, i.originLng, i.destLat, i.destLng);
     if (km > this.tariff.maxKm) return { result: 'no_coverage', detail: `${km.toFixed(1)} km supera la cobertura` };
-    const cost = this.tariff.baseCents + Math.round(km * this.tariff.perKmCents) + i.units * this.tariff.perUnitCents;
+    // Peso facturable: el mayor entre el real y el volumétrico (cm³ / 5000).
+    const kg = i.packages.reduce((a, p) => a + p.quantity * Math.max(p.weightGrams! / 1000, (p.lengthCm! * p.widthCm! * p.heightCm!) / 5000), 0);
+    const cost = this.tariff.baseCents + Math.round(km * this.tariff.perKmCents) + Math.round(kg * this.tariff.perKgCents);
     return { result: 'ok', costCents: Math.round(cost / 100) * 100, etaHours: 24 };
   }
   createShipment(input: { orderId: string }) {

@@ -166,6 +166,7 @@ export function storeRoutes(ctx: Ctx): Router {
           <dl class="kv card">
             <dt>Presentación</dt><dd>${p.presentation}</dd>
             <dt>Código</dt><dd>${p.sku}</dd>
+            <dt>Peso y medidas</dt><dd>${p.weight_grams && p.length_cm ? html`${(p.weight_grams / 1000).toLocaleString('es-AR')} kg · ${p.length_cm} × ${p.width_cm} × ${p.height_cm} cm${p.package_source === 'simulado' ? html` <span class="badge sim">simulado</span>` : ''}` : 'A confirmar'}</dd>
             <dt>Garantía</dt><dd>${p.warranty}</dd>
             ${p.source_url ? html`<dt>Ficha del fabricante</dt><dd><a href="${p.source_url}" rel="noopener" target="_blank">cancat.com.ar</a></dd>` : ''}
           </dl>
@@ -244,7 +245,9 @@ export function storeRoutes(ctx: Ctx): Router {
   const checkoutForm = (req: Request, values: any = {}, errors?: string[]) => {
     const direct = isDirect(req);
     const cart = getCart(ctx, checkoutCartId(req));
-    const envio = values.deliveryMethod !== 'retiro';
+    // Piedras sanitarias y aglomerantes: el retiro en local es la opción inicial (se puede cambiar).
+    const pickupFirst = cart.items.some((i: any) => STORE_CONFIG.pickupFirstCategories.includes(i.category));
+    const envio = values.deliveryMethod ? values.deliveryMethod !== 'retiro' : !pickupFirst;
     return page(req, 'Entrega', html`
       ${steps(2)}
       <h1>¿Dónde y cómo lo recibís?</h1>
@@ -254,8 +257,8 @@ export function storeRoutes(ctx: Ctx): Router {
           ${direct ? html`<input type="hidden" name="directo" value="1">` : ''}
           <fieldset><legend>Modalidad</legend><div class="choices">
             <label class="choice"><input type="radio" name="deliveryMethod" value="envio" ${raw(envio ? 'checked' : '')}><span><strong>Envío a domicilio</strong><span class="small muted">Te lo llevamos a tu casa.</span></span></label>
-            <label class="choice"><input type="radio" name="deliveryMethod" value="retiro" ${raw(!envio ? 'checked' : '')}><span><strong>Retiro en local</strong><span class="small muted">Lo retirás en un local cercano.</span></span></label>
-          </div></fieldset>
+            <label class="choice"><input type="radio" name="deliveryMethod" value="retiro" ${raw(!envio ? 'checked' : '')}><span><strong>Retiro en local</strong><span class="small muted">Lo retirás en un local de tu zona.</span></span></label>
+          </div>${pickupFirst ? html`<p class="small muted">Para piedras sanitarias te sugerimos retiro en local. Si elegís envío, lo cotizamos con el peso y las medidas del paquete y, si no hay una cotización confiable, te lo decimos antes de cobrar.</p>` : ''}</fieldset>
           <label for="postalCode">Código postal</label>
           <input id="postalCode" name="postalCode" required value="${values.postalCode ?? ''}" autocomplete="postal-code" inputmode="text" aria-describedby="pc-hint" style="max-width:220px">
           <p class="hint" id="pc-hint">Con el código postal vemos el envío y el plazo para tu zona.</p>

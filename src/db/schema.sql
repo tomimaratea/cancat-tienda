@@ -433,3 +433,26 @@ CREATE TABLE IF NOT EXISTS order_issues (
 );
 CREATE INDEX IF NOT EXISTS idx_issues_merchant ON order_issues(merchant_id, created_at);
 
+
+-- Historial de cada reclasificación de responsable: evidencia, autor y fecha. No se borra.
+CREATE TABLE IF NOT EXISTS issue_reviews (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  source      TEXT NOT NULL CHECK (source IN ('intento','incidencia')),
+  ref_id      INTEGER NOT NULL,
+  order_id    TEXT NOT NULL REFERENCES orders(id),
+  before      TEXT,
+  after       TEXT NOT NULL,
+  evidence    TEXT NOT NULL,
+  reviewer    TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_issue_reviews_ref ON issue_reviews(source, ref_id);
+
+-- Auditoría de cambios administrativos (cupos, asignación de revisores, liquidaciones).
+CREATE TABLE IF NOT EXISTS admin_audit (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  action      TEXT NOT NULL,
+  detail      TEXT,
+  by          TEXT NOT NULL DEFAULT 'admin',
+  created_at  TEXT NOT NULL
+);

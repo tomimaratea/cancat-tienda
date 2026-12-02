@@ -166,6 +166,8 @@ export function validateConfig(cfg: AssignmentConfig): string[] {
   if (slot !== undefined && !(typeof slot === 'number' && slot > 0 && slot <= 24)) errs.push('capacitySlotHours debe estar entre 0 y 24.');
   const rad = cfg.newMerchantZoneRadiusKm;
   if (rad !== undefined && !(typeof rad === 'number' && rad > 0)) errs.push('newMerchantZoneRadiusKm debe ser mayor que 0.');
+  const rh = cfg.issueReviewHours;
+  if (rh !== undefined && !(typeof rh === 'number' && rh > 0)) errs.push('issueReviewHours debe ser mayor que 0.');
   const fb = cfg.cancatFallbackMinutes;
   if (fb !== undefined && !(typeof fb === 'number' && fb >= 0)) errs.push('cancatFallbackMinutes debe ser mayor o igual a 0 (0 lo desactiva).');
   return errs;
