@@ -1,0 +1,210 @@
+# Informe de implementación: tienda B2C de CanCat con red de comercios
+
+Fecha: 2026-12-02. Repositorio `tomimaratea/cancat-tienda`, rama `feat/tienda-red-comercios`
+(PR #1). Este informe responde a la especificación revisada de Tomi. **No es un dictamen legal
+ni contable.** No se desplegó ni publicó nada a partir de esa especificación.
+
+**Punto de partida.** El proyecto es el código de este repositorio. La referencia visual
+(https://claude.ai/artifact/GgfDV65ePUzn4eDGbEAu3D) es la demo navegable que sale de este mismo
+código (`npm run build:demo`), así que la inspeccioné reconstruyéndola localmente y no a través
+del link.
+
+- **Stack:** Node 22, TypeScript, Express 4, SQLite (`node:sqlite`), HTML renderizado en el
+  servidor y Vitest.
+- **Integraciones:** no hay integraciones reales previas de pagos, correo, facturación ni
+  logística. Cada una vive detrás de una interfaz en `src/integrations/`.
+- **Reutilización:** sumé lo pedido sobre la arquitectura existente. No creé otra aplicación.
+
+## 1. Archivos y partes del sistema modificados
+
+En esta revisión:
+
+| Archivo | Cambio |
+| --- | --- |
+| `src/integrations/payments.ts` | La interfaz suma `mode` (`processor`, `pending` o `demo_simulation`). El modo demo ya **no simula autorización, captura, anulación ni devolución**: esas operaciones devuelven `unsupported`. `paymentGatewayFromEnv` rechaza `demo` si no está `DEMO_MODE`. |
+| `src/services/orders.ts` | `payAndConfirm` separa los tres modos. Sin procesador, no confirma la venta y deja el pago en `integracion_pendiente`. En la demo, registra `simulacion_demo` (sin referencia ni captura). Con procesador, autoriza y captura, y anula si algo falla. La confirmación pasa a `finalizeConfirmedOrder`. El correo dice la verdad sobre el pago. |
+| `src/domain/states.ts` | Estado de pago nuevo `simulacion_demo`, separado de `capturado`. |
+| `src/web/routes/store.ts` | El seguimiento muestra si el pago fue acreditado por el procesador o es una demo sin pago. El catálogo suma fotos, categoría y enlace a la ficha de CanCat. |
+| `src/web/routes/care.ts` | Textos del botón de arrepentimiento: los gastos de devolución no corren por cuenta del cliente, el código se da en el momento y la página avisa de las excepciones legales sin rechazar automáticamente. |
+| `src/config/defaults.ts` | Fuentes legales vigentes del arrepentimiento y requisito de horario de atención (Disp. 954/2025, art. 6). |
+| `src/server.ts` | Pasa `DEMO_MODE` al selector de pagos. |
+| `src/db/catalog-cancat.ts`, `schema.sql`, `index.ts`, `seed.ts` | Catálogo con 18 productos reales de CanCat (precios de referencia). Columnas `category`, `image_url` y `source_url`, con migración para bases ya creadas. |
+| `test/*.ts` | Procesador falso **solo en tests** para probar autorizar, capturar y anular. Tests nuevos del modo demo sin captura y del catálogo. 40 tests. |
+| `docs/revision-legal-y-fiscal.md`, `docs/logistica.md`, `README.md` | Normas vigentes con enlaces, semántica de pagos y catálogo. |
+
+Ya existía de iteraciones anteriores, sin cambios de fondo:
+
+- **Modelo de datos:** `src/db/schema.sql`.
+- **Puntaje y orden:** `src/domain/scoring.ts` y `src/domain/ranking.ts`.
+- **Asignación:** `src/services/assignment.ts`.
+- **Atención:** `src/services/customer-care.ts`.
+- **Panel de administración:** `src/web/routes/admin.ts`.
+- **Portal de comercios:** `src/web/routes/merchant.ts`.
+- **Integraciones:** correo, facturación y logística.
+- **Simulador y demo navegable:** `src/services/simulation.ts` y `src/browser/`.
+
+## 2. Recorrido del comprador y asignación en el back end
+
+**Comprador:**
+
+1. Navega el catálogo y arma el carrito.
+2. Carga los datos de entrega o retiro (CP, domicilio y contacto), con el aviso de privacidad y
+   un consentimiento separado y opcional para publicidad del comercio.
+3. El pedido pasa a `buscando_comercio`. El cliente ve "Confirmando disponibilidad" y no ve los
+   intentos ni recibe correos por ellos.
+4. Un comercio acepta y reserva el stock. Antes del pago, el cliente ve la revisión completa:
+   - razón social, CUIT, condición de IVA, domicilio y contacto del vendedor;
+   - productos y cantidades;
+   - precio final con envío y descuento;
+   - medios y condiciones de pago;
+   - modalidad y plazo de entrega o retiro;
+   - garantía, cambios, arrepentimiento y atención.
+
+   Ver el vendedor no le permite elegir otro.
+5. Confirmar y pagar:
+   - **Con procesador real:** autoriza y captura. Solo con la captura confirmada el pedido pasa
+     a `confirmado`. Recién ahí se descuenta el stock, se habilita la factura del comercio y se
+     encola **un único** correo (`UNIQUE(order_id, kind)`).
+   - **Sin procesador (hoy):** el pedido no se confirma.
+6. Si nadie puede tomar el pedido, se cancela con `sin_comercio_disponible`, sin cobro y con un
+   único aviso.
+
+**Asignación:** cada intento guarda en `assignment_runs` la evaluación completa de todos los
+comercios.
+
+- **Elegible** = cumple todo esto:
+  - está activo;
+  - cubre el CP;
+  - está dentro de su radio;
+  - ofrece la modalidad pedida;
+  - tiene logística para el destino;
+  - tiene **todos** los productos y cantidades (stock menos reservas);
+  - su inventario se actualizó dentro de `maxInventoryAgeHours`;
+  - tiene capacidad diaria;
+  - no fue intentado antes para ese pedido;
+  - supera el puntaje mínimo.
+- **Inventario vencido:** si un producto del pedido tiene el inventario sin actualizar, el
+  comercio no es elegible.
+- **Indisponibilidad parcial:** el comercio no es elegible. No se divide el pedido.
+- **Puntaje:** pesos 30/25/20/15/10, en `src/config/defaults.ts` y versionados en
+  `config_versions`. Usa suavizado bayesiano para comercios sin historial. Cada cálculo guarda
+  factores, valores, peso, resultado y fecha en `merchant_score_snapshots`.
+- **Insumos excluidos:** el volumen mayorista y el precio de reventa no entran al puntaje, y hay
+  tests que lo verifican.
+- **Orden:** banda de puntaje (`equivalenceBandPoints`), después rotación (menos pedidos
+  aceptados en la ventana y asignación más antigua primero), después cercanía y por último el id
+  como desempate reproducible.
+- **Oferta:** dura `offerTimeoutMinutes`. Se puede aceptar, rechazar con un motivo codificado o
+  marcar sin stock. Si vence, el intento queda `sin_respuesta` y pasa al siguiente candidato,
+  hasta `maxAttempts`. Todo queda en `assignment_attempts` con sus marcas de tiempo.
+- **Privacidad:** los candidatos ven solo productos, cantidades, CP, localidad y modalidad. El
+  comercio que acepta ve los datos del comprador recién con la compra confirmada, y cada
+  revelación queda en `buyer_data_disclosures`.
+
+## 3. Integraciones conectadas y pendientes
+
+| Integración | Estado | Qué falta |
+| --- | --- | --- |
+| Pagos | **Pendiente** (`PendingPaymentGateway`): no cobra y no confirma ventas. La interfaz ya separa autorizar, capturar, anular y devolver. | Elegir un procesador que permita autorizar y capturar por separado y que tenga modelo marketplace o split, porque el vendedor es el comercio. Definir quién es el titular del cobro (cada comercio o CanCat como agregador), conseguir credenciales y cuentas de cada comercio (`sellerAccountRef`) y decidir cómo se devuelve el dinero en un arrepentimiento. |
+| Correo | **Solo bandeja interna** (`OutboxOnly`): los correos quedan en `emails` con estado `en_cola_sin_proveedor`. | Proveedor de envío, dominio y remitente verificados. |
+| Facturación | **Pendiente** (`InvoiceVerifier`): el comercio informa tipo y número y el sistema muestra "informada por el comercio", sin verificarla. | Decidir si se verifica contra ARCA y cómo. La factura la emite el comercio; CanCat no emite por la venta. |
+| Logística | **Pendiente** (`PendingLogisticsProvider`). En la demo hay un operador simulado. | Operador, tarifas, cobertura y credenciales, y quién lo contrata (ver `docs/logistica.md`). |
+| Modo demo | Solo con `DEMO_MODE=true`. Pagos `simulacion_demo` sin autorización ni captura. Comercios ficticios rotulados. | No aplica en producción. |
+
+No verifiqué ninguna integración real porque no existe ninguna.
+
+## 4. Datos y configuraciones reales que faltan
+
+- **Datos de CanCat como operador de la tienda:** razón social, CUIT, domicilio, correo y
+  horario de atención. Hoy figuran como `PENDIENTE` en `STORE_CONFIG`. Si la atención es solo
+  electrónica, debe cubrir al menos 8 h en días hábiles (Disp. 954/2025, art. 6).
+- **Comercios reales adheridos:** datos legales, cobertura (CP y radio), modalidad de entrega,
+  capacidad, inventario inicial y cómo lo actualizan. Hoy solo hay comercios ficticios y
+  prospectos de OpenStreetMap marcados como "no adheridos".
+- **Lista de precios sugeridos al público de CanCat:** los de la demo son de referencia, porque
+  el sitio no publica precios sin login mayorista. También falta definir quién fija el precio
+  final.
+- **Medios de pago y cuotas,** según el procesador que se elija.
+- **Parámetros de asignación:** plazos de oferta y reserva, puntaje mínimo, banda de
+  equivalencia y antigüedad máxima de inventario. Hay valores iniciales, configurables y
+  versionados.
+- **Políticas comerciales:** costos de envío, envío gratis, cambios y devoluciones, y garantía
+  por tipo de producto.
+- **Acceso de comercios al portal:** hoy es abierto solo en demo. Falta autenticación.
+- **Acceso al panel de administración:** usuarios y roles. Hoy se usa un token único.
+
+## 5. Temas a validar por un abogado y un contador
+
+Detalle en `docs/revision-legal-y-fiscal.md`. Resumen:
+
+- **Abogado: figura de CanCat frente al consumidor.** Aunque el vendedor sea el comercio, CanCat
+  puede responder solidariamente (Ley 24.240, art. 40). Hay que definir los contratos con
+  comercios (mandato, intermediación o agencia) y el reparto de responsabilidades.
+- **Abogado: arrepentimiento.** Normas consultadas en fuentes oficiales:
+  - [Ley 24.240, art. 34, texto actualizado](https://www.argentina.gob.ar/normativa/nacional/ley-24240-638/actualizacion):
+    10 días corridos desde la entrega o la celebración del contrato, lo último que ocurra, con
+    gastos de devolución a cargo del vendedor.
+  - CCyC, arts. 1110 a 1116.
+  - [Disposición SSDCyLC 954/2025](https://www.boletinoficial.gob.ar/detalleAviso/primera/330827/20250904):
+    derogó la Res. 424/2020. Exige botón visible desde el primer acceso, sin registración ni
+    trámite adicional, código dentro de las 24 h y fija excepciones.
+  - [Disposición DNDCyAC 3/2026](https://www.argentina.gob.ar/normativa/nacional/disposici%C3%B3n-3-2026-423007/texto):
+    permite pasos razonables de verificación de identidad.
+  - La página [Derecho Fácil](https://www.argentina.gob.ar/justicia/derechofacil/leysimple/boton-arrepentimiento)
+    todavía cita la Res. 424/2020.
+
+  A decidir:
+  - si se usa la verificación de identidad (hoy no se usa);
+  - cómo se aplican las excepciones a productos abiertos o consumidos;
+  - quién gestiona el reintegro.
+- **Abogado: información previa en contratos a distancia** (CCyC, arts. 1100 y 1105 a 1116):
+  revisar la pantalla de revisión.
+- **Abogado: datos personales (Ley 25.326):**
+  - base legal para comunicar datos al vendedor;
+  - inscripción de bases;
+  - consentimiento de publicidad y su revocación;
+  - plazos de conservación;
+  - transferencias a proveedores.
+
+  El aviso de privacidad es un borrador y no se presenta como eximente de responsabilidad.
+- **Abogado: precio de reventa y programa mayorista** (Ley 27.442 de Defensa de la Competencia).
+- **Contador:** quién factura qué:
+  - venta del comercio;
+  - comisión o fee de CanCat al comercio;
+  - envío;
+  - descuento de los cupones absorbido por CanCat (cómo se compensa y documenta).
+
+  Además: retenciones y percepciones del procesador, IIBB por jurisdicción, régimen del
+  agregador de pagos si CanCat cobra por cuenta de terceros, y verificación de comprobantes.
+
+## 6. Limitaciones y comprobaciones
+
+**Comprobado:**
+
+- `npx tsc --noEmit` sin errores.
+- `npx vitest run`: 40 tests pasan. Cubren:
+  - flujo completo;
+  - reintentos por rechazo, sin stock y vencimiento;
+  - un solo correo;
+  - privacidad de candidatos;
+  - pago pendiente sin confirmación;
+  - modo demo sin autorización ni captura;
+  - rechazo de pago;
+  - arrepentimiento sin login;
+  - puntaje sin volumen ni precio de reventa;
+  - cupones y catálogo.
+- `npm run build:demo` genera la demo. La abrí localmente con Chromium:
+  - el catálogo carga con fotos;
+  - en la lista de pedidos simulados no aparece ningún pago "capturado" (22 `simulacion_demo`);
+  - el botón de arrepentimiento muestra los textos nuevos.
+
+**No comprobado o con límites:**
+
+- Ninguna integración real: pagos, correo, ARCA y logística.
+- Sin autenticación de comercios ni roles de administración.
+- No se dividen pedidos entre comercios.
+- Los centroides de CP son aproximados.
+- La base es SQLite con un proceso único.
+- Los precios del catálogo son de referencia.
+- La demo publicada **no** se actualizó con estos cambios, porque la especificación pide no
+  publicar. Muestra la versión anterior, que todavía registraba pagos demo como "capturados".

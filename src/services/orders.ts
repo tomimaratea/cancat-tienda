@@ -5,6 +5,7 @@ import { CANCEL_REASON, INVOICE_STATUS, ORDER_STATUS, PAYMENT_STATUS } from '../
 import { offerNext, releaseReservations } from './assignment.js';
 import { logEvent, money, newCode, newId, newToken, queueEmailOnce, transition } from './core.js';
 import { getActiveConfig } from './scores.js';
+import { DemoPaymentGateway } from '../integrations/payments.js';
 
 export const PRIVACY_NOTICE_VERSION = '2026-12-01-demo';
 
@@ -210,6 +211,27 @@ export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: bo
       orderId, gw.name, operation, result, reference ?? null, order.total_cents, detail ?? null, ctx.clock.now().toISOString(),
     );
 
+  if (gw.mode === 'demo_simulation') {
+    // Demostración: sin procesador. No se autoriza ni se captura nada.
+    if (!ctx.demoMode || !(gw instanceof DemoPaymentGateway)) throw new PaymentFlowError('La simulación de pagos solo existe en modo demo.');
+    const sim = gw.simulateCheckout(order.total_cents);
+    record('simulacion_demo', sim.result, null, sim.detail);
+    if (sim.result === 'rejected') {
+      run(ctx.db, 'UPDATE orders SET payment_status = ?, payment_provider = ?, updated_at = ? WHERE id = ?',
+        PAYMENT_STATUS.RECHAZADO, gw.name, ctx.clock.now().toISOString(), orderId);
+      return { ok: false as const, reason: 'rechazado', message: 'El pago no se completó (simulación de demo). Podés intentar nuevamente.' };
+    }
+    run(ctx.db, 'UPDATE orders SET payment_provider = ?, updated_at = ? WHERE id = ?', gw.name, ctx.clock.now().toISOString(), orderId);
+    await finalizeConfirmedOrder(ctx, order, PAYMENT_STATUS.SIMULACION_DEMO);
+    return { ok: true as const };
+  }
+  if (gw.mode !== 'processor') {
+    record('autorizar', 'unsupported', null, gw.customerNotice);
+    run(ctx.db, 'UPDATE orders SET payment_status = ?, payment_provider = ?, updated_at = ? WHERE id = ?',
+      PAYMENT_STATUS.INTEGRACION_PENDIENTE, gw.name, ctx.clock.now().toISOString(), orderId);
+    return { ok: false as const, reason: 'integracion_pendiente', message: gw.customerNotice };
+  }
+
   const auth = await gw.authorize({
     orderId,
     amountCents: order.total_cents,
@@ -253,12 +275,19 @@ export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: bo
     return { ok: false as const, reason: 'captura_fallida', message: 'No pudimos completar el pago. No se confirmó la compra.' };
   }
 
+  await finalizeConfirmedOrder(ctx, order, PAYMENT_STATUS.CAPTURADO);
+  return { ok: true as const };
+}
+
+/** Confirma la venta. Solo se llama con captura confirmada por el procesador o, en la demo, con la simulación. */
+async function finalizeConfirmedOrder(ctx: Ctx, order: any, paymentStatus: string) {
+  const orderId: string = order.id;
   const nowIso = ctx.clock.now().toISOString();
   const m = get<any>(ctx.db, 'SELECT * FROM merchants WHERE id = ?', order.assigned_merchant_id)!;
   const dueDays = order.delivery_method === 'envio' ? m.delivery_days_max + 2 /* margen por días hábiles */ : 0;
   const due = new Date(ctx.clock.now().getTime() + (dueDays * 24 + (order.delivery_method === 'retiro' ? m.pickup_ready_hours : 0)) * 3600_000).toISOString();
   tx(ctx.db, () => {
-    run(ctx.db, 'UPDATE orders SET payment_status = ? WHERE id = ?', PAYMENT_STATUS.CAPTURADO, orderId);
+    run(ctx.db, 'UPDATE orders SET payment_status = ? WHERE id = ?', paymentStatus, orderId);
     // Consumir reservas: descuenta del inventario declarado del comercio.
     for (const r of all<any>(ctx.db, "SELECT * FROM stock_reservations WHERE order_id = ? AND status = 'activa'", orderId)) {
       run(ctx.db, 'UPDATE merchant_inventory SET quantity = MAX(quantity - ?, 0) WHERE merchant_id = ? AND product_id = ?', r.quantity, r.merchant_id, r.product_id);
@@ -285,7 +314,6 @@ export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: bo
     });
   });
   await sendConfirmationEmail(ctx, orderId);
-  return { ok: true as const };
 }
 
 export function confirmationEmailBody(ctx: Ctx, orderId: string) {
@@ -304,7 +332,7 @@ ${lines.join('\n')}
 Subtotal: ${money(order.subtotal_cents)}
 ${order.discount_cents ? `Descuento cupón ${order.coupon_code}: -${money(order.discount_cents)}\n` : ''}Envío: ${money(order.shipping_cents)}
 Total: ${money(order.total_cents)}
-Pago: ${order.payment_provider === 'demo' ? 'simulado (demo, sin dinero real)' : 'procesado'}, referencia ${order.payment_reference}
+Pago: ${order.payment_status === PAYMENT_STATUS.SIMULACION_DEMO ? 'DEMO, no se procesó ningún pago (no hay procesador conectado)' : `capturado por ${order.payment_provider}, referencia ${order.payment_reference}`}
 
 Vendedor: ${seller.legal_name} ("${seller.trade_name}")
 CUIT ${seller.cuit} - ${seller.iva_condition}

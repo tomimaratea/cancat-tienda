@@ -13,7 +13,7 @@ const ctx = makeCtx(db, {
   demoMode,
   // En la demo el reloj se puede adelantar desde el tablero para simular el paso del tiempo.
   clock: demoMode ? new DemoClock() : systemClock,
-  payments: paymentGatewayFromEnv(process.env.PAYMENT_PROVIDER),
+  payments: paymentGatewayFromEnv(process.env.PAYMENT_PROVIDER, demoMode),
   logistics: process.env.LOGISTICS_PROVIDER === 'simulada' ? new SimulatedLogisticsProvider() : new PendingLogisticsProvider(),
 });
 

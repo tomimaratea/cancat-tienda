@@ -1,7 +1,7 @@
 import { openDb, get, run } from '../src/db/index.js';
 import { makeCtx, Ctx } from '../src/context.js';
 import { seedDemo } from '../src/db/seed.js';
-import { DemoPaymentGateway, PaymentGateway } from '../src/integrations/payments.js';
+import { PaymentGateway, PaymentRequest, PaymentResult } from '../src/integrations/payments.js';
 import { SimulatedLogisticsProvider } from '../src/integrations/logistics.js';
 import { ensureCart, setCartItem, createOrderFromCart, CheckoutInput } from '../src/services/orders.js';
 
@@ -12,10 +12,33 @@ export class TestClock {
   advanceMinutes(m: number) { this.t += m * 60_000; }
 }
 
+/**
+ * Procesador FALSO solo para tests: ejercita el camino de un procesador real
+ * (autorizar, capturar, anular). No existe fuera de la carpeta de tests.
+ * Un total terminado en 13 centavos se rechaza.
+ */
+export class TestProcessorGateway implements PaymentGateway {
+  readonly name = 'procesador-de-prueba';
+  readonly mode = 'processor' as const;
+  readonly live = false;
+  readonly supportsDeferredCapture = true;
+  readonly customerNotice = 'Procesador de prueba (tests).';
+  ops: string[] = [];
+  private seq = 0;
+  async authorize(req: PaymentRequest): Promise<PaymentResult> {
+    this.ops.push('authorize');
+    if (req.amountCents % 100 === 13) return { result: 'rejected', detail: 'rechazo de prueba' };
+    return { result: 'ok', reference: `TEST-${++this.seq}` };
+  }
+  async capture(reference: string): Promise<PaymentResult> { this.ops.push('capture'); return { result: 'ok', reference }; }
+  async voidAuthorization(reference: string): Promise<PaymentResult> { this.ops.push('void'); return { result: 'ok', reference }; }
+  async refund(): Promise<PaymentResult> { return { result: 'unsupported', detail: 'manual' }; }
+}
+
 export function setup(opts: { payments?: PaymentGateway; seed?: boolean } = {}) {
   const db = openDb(':memory:');
   const clock = new TestClock();
-  const ctx: Ctx & { clock: TestClock } = makeCtx(db, { clock, payments: opts.payments ?? new DemoPaymentGateway(), logistics: new SimulatedLogisticsProvider(), demoMode: true }) as any;
+  const ctx: Ctx & { clock: TestClock } = makeCtx(db, { clock, payments: opts.payments ?? new TestProcessorGateway(), logistics: new SimulatedLogisticsProvider(), demoMode: true }) as any;
   if (opts.seed !== false) seedDemo(ctx);
   return ctx;
 }

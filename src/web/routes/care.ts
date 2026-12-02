@@ -14,8 +14,9 @@ export function careRoutes(ctx: Ctx): Router {
   // ---------- Botón de arrepentimiento ----------
   const withdrawalForm = (values: any = {}, errors?: string[]) => page('Botón de arrepentimiento', html`
     <h1>Botón de arrepentimiento</h1>
-    <p>Podés revocar tu compra dentro de los <strong>${STORE_CONFIG.withdrawalDays} días corridos</strong> contados desde que recibiste el producto o desde que se confirmó la compra, lo que haya ocurrido último. No necesitás registrarte ni explicar el motivo. La revocación no tiene costo para vos.</p>
-    <p>Al enviar este formulario te damos un <strong>código de gestión</strong> y te lo mandamos por correo.</p>
+    <p>Podés revocar tu compra dentro de los <strong>${STORE_CONFIG.withdrawalDays} días corridos</strong> contados desde que recibiste el producto o desde que se confirmó la compra, lo que haya ocurrido último. No necesitás registrarte ni explicar el motivo. Los gastos de devolución del producto no están a tu cargo.</p>
+    <p>Al enviar este formulario te damos en el momento un <strong>código de gestión</strong> y te lo mandamos por correo.</p>
+    <p class="small muted">La ley prevé excepciones (por ejemplo, productos ya usados o consumidos, o perecederos). Igual registramos tu solicitud y la revisa una persona: nunca se rechaza automáticamente.</p>
     ${errorsBox(errors)}
     <form method="post" action="/arrepentimiento" class="card">
       <label for="orderCode">Número de pedido (si lo tenés)</label><input id="orderCode" name="orderCode" value="${values.orderCode ?? ''}" placeholder="CC-XXXXXXXX">

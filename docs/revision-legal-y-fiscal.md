@@ -48,17 +48,39 @@
 - Información previa obligatoria en contratos a distancia (CCyC, arts. 1100 y 1105 a 1116;
   Ley 24.240, art. 4): verificar que la pantalla de revisión
   (`src/web/routes/store.ts`, estado `aceptado_por_comercio`) cumple todo lo exigido.
-- **Botón de arrepentimiento** (Res. SCI 424/2020): ubicación, ausencia de registro previo,
-  plazo de entrega del código de gestión, cómputo del plazo (CCyC art. 1110, Ley 24.240
-  art. 34: 10 días corridos desde la celebración o la entrega, lo último). En la demo, la
-  solicitud nunca se rechaza automáticamente y el código se muestra en el momento.
+- **Botón de arrepentimiento.** Normas revisadas el 2026-12-02 en fuentes oficiales:
+  - Ley 24.240, art. 34 (texto según Ley 26.361): 10 días corridos desde la entrega del
+    bien o la celebración del contrato, lo último que ocurra; no se puede renunciar; los
+    gastos de devolución son del vendedor.
+    [Texto actualizado](https://www.argentina.gob.ar/normativa/nacional/ley-24240-638/actualizacion).
+  - CCyC, arts. 1110 a 1116 (revocación y excepciones del art. 1116).
+  - Disposición SSDCyLC 954/2025 (B.O. 04/09/2025), que **derogó la Res. SCI 424/2020**:
+    enlace "Botón de arrepentimiento" visible desde el primer acceso, sin registración ni
+    trámite adicional, código de gestión dentro de las 24 h, excepciones del art. 3 (art.
+    1116 CCyC, bienes usados o consumidos, compras para reventa, perecederos) y atención
+    con horario mínimo (art. 6).
+    [Boletín Oficial](https://www.boletinoficial.gob.ar/detalleAviso/primera/330827/20250904).
+  - Disposición DNDCyAC 3/2026 (B.O. 06/02/2026): el proveedor puede prever pasos
+    razonables de verificación de identidad, con finalidad exclusiva de seguridad.
+    [Texto](https://www.argentina.gob.ar/normativa/nacional/disposici%C3%B3n-3-2026-423007/texto).
+    Convive en tensión con la prohibición de "trámite adicional" de la 954/2025.
+  - La página informativa [Derecho Fácil](https://www.argentina.gob.ar/justicia/derechofacil/leysimple/boton-arrepentimiento)
+    todavía cita la Res. 424/2020: no usarla como fuente única.
+
+  Qué hace el sistema: botón en el encabezado de todas las páginas, sin login; pide nombre,
+  correo y, si lo tiene, el número de pedido; muestra el código en el momento y lo envía por
+  correo; nunca rechaza automáticamente (las excepciones las evalúa una persona). **No**
+  agrega verificación de identidad. A validar por un abogado: si conviene usarla, cómo
+  aplicar las excepciones a piedras, arenas y snacks abiertos, quién responde (CanCat o el
+  comercio) y cómo se reintegra el dinero cuando haya procesador de pagos.
 - Garantía legal (Ley 24.240, arts. 11 y siguientes): confirmar a qué productos aplica
-  (los alimentos son consumibles) y qué texto mostrar.
+  y qué texto mostrar.
 - Enlaces y leyendas obligatorias: autoridad de defensa del consumidor, datos del
   proveedor, términos. Revisar la normativa vigente y local (CABA, PBA).
 - Cláusulas abusivas (Ley 24.240, art. 37) y trato digno en los textos.
-- Productos regulados (por ejemplo, alimentos balanceados con registro SENASA) y
-  habilitación de los comercios.
+- Productos regulados y habilitación de los comercios. El catálogo actual de CanCat
+  (piedras, arenas, paños, accesorios, juguetes y snacks) incluye snacks comestibles:
+  confirmar requisitos de rotulado y registro.
 
 ### Datos personales (Ley 25.326)
 - Inscribir las bases de datos ante la Agencia de Acceso a la Información Pública.

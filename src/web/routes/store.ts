@@ -269,7 +269,7 @@ export function storeRoutes(ctx: Ctx): Router {
       <h2>Factura</h2><p>${invoice?.status === 'informada_por_comercio'
         ? html`El vendedor informó la factura ${invoice.invoice_type} ${invoice.invoice_number} (${fmtDate(invoice.informed_at)}).`
         : html`La emite ${seller?.legal_name}. Todavía no fue informada.`}</p>
-      <h2>Pago</h2><p>${order.payment_provider === 'demo' ? 'Simulado (demo): no se movió dinero real.' : order.payment_status}</p></div></div>
+      <h2>Pago</h2><p>${order.payment_status === 'simulacion_demo' ? 'DEMO: no se procesó ningún pago. No hay un procesador de pagos conectado.' : order.payment_status === 'capturado' ? html`Acreditado por el procesador (${order.payment_provider}).` : order.payment_status}</p></div></div>
       <h2>Productos</h2>${itemsTable}${order.discount_cents ? html`<p>Descuento cupón ${order.coupon_code}: -${money(order.discount_cents)}</p>` : ''}<p class="price">Total ${money(order.total_cents)}</p>
       <p><a class="btn secondary" href="/ayuda?pedido=${order.public_code}">Consultas o reclamos</a> <a class="btn secondary" href="/arrepentimiento?pedido=${order.public_code}">Arrepentimiento</a></p>`);
   }

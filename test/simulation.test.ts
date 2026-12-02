@@ -14,7 +14,7 @@ describe('simulador de demo', () => {
     expect(s.pedidos).toBe(25);
     expect(s.confirmados).toBeGreaterThan(10);
     // Ningún pedido confirmado sin comercio ni pago capturado.
-    const bad = all(ctx.db, "SELECT * FROM orders WHERE status IN ('confirmado','enviado','entregado','listo_para_retiro') AND (assigned_merchant_id IS NULL OR payment_status NOT IN ('capturado','devolucion_pendiente'))");
+    const bad = all(ctx.db, "SELECT * FROM orders WHERE status IN ('confirmado','enviado','entregado','listo_para_retiro') AND (assigned_merchant_id IS NULL OR payment_status NOT IN ('simulacion_demo'))");
     expect(bad).toHaveLength(0);
     // A lo sumo un correo de confirmación por pedido.
     const dup = all(ctx.db, "SELECT order_id, COUNT(*) n FROM emails WHERE kind = 'confirmacion_pedido' GROUP BY order_id HAVING n > 1");

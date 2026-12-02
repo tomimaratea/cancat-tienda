@@ -25,6 +25,13 @@ export type PaymentResult =
 
 export interface PaymentGateway {
   readonly name: string;
+  /**
+   * processor: procesador real (autoriza y captura por separado).
+   * pending: no hay procesador; no se cobra ni se confirma ninguna venta.
+   * demo_simulation: demostración sin procesador. NO autoriza, NO captura y NO devuelve:
+   *   solo registra una "simulación de pago" con estado propio (simulacion_demo).
+   */
+  readonly mode: 'processor' | 'pending' | 'demo_simulation';
   /** true si el adaptador mueve dinero real. */
   readonly live: boolean;
   /** Descripción para mostrar al comprador antes de confirmar. */
@@ -43,6 +50,7 @@ export interface PaymentGateway {
  */
 export class PendingPaymentGateway implements PaymentGateway {
   readonly name = 'pendiente';
+  readonly mode = 'pending' as const;
   readonly live = false;
   readonly supportsDeferredCapture = false;
   readonly customerNotice =
@@ -60,32 +68,39 @@ export class PendingPaymentGateway implements PaymentGateway {
 }
 
 /**
- * Simulación para la demo. No mueve dinero y todo lo que registra queda rotulado como
- * simulado (proveedor "demo"). Un monto terminado en 13 centavos simula un rechazo.
+ * Modo demostración (solo con DEMO_MODE). No hay procesador de pagos detrás, así que NO
+ * simula autorización, captura, anulación ni devolución: esas operaciones devuelven
+ * `unsupported`. El paso de pago de la demo se registra como "simulacion_demo", un estado
+ * propio que nunca se muestra ni se cuenta como cobro. Un total terminado en 13 centavos
+ * simula que el comprador no completa el pago (para probar ese camino).
  */
 export class DemoPaymentGateway implements PaymentGateway {
   readonly name = 'demo';
+  readonly mode = 'demo_simulation' as const;
   readonly live = false;
-  readonly supportsDeferredCapture = true;
-  readonly customerNotice = 'DEMO: pago simulado. No se procesa dinero real.';
-  private seq = 0;
-  async authorize(req: PaymentRequest): Promise<PaymentResult> {
-    if (req.amountCents % 100 === 13) return { result: 'rejected', detail: 'Rechazo simulado (demo).' };
-    return { result: 'ok', reference: `DEMO-AUTH-${req.orderId.slice(0, 8)}-${++this.seq}`, detail: 'simulado' };
+  readonly supportsDeferredCapture = false;
+  readonly customerNotice =
+    'DEMO: no hay un procesador de pagos conectado. Este paso no autoriza ni cobra nada; solo simula la compra.';
+  private unsupported(): Promise<PaymentResult> {
+    return Promise.resolve({ result: 'unsupported', detail: 'La demo no simula operaciones del procesador.' });
   }
-  async capture(reference: string): Promise<PaymentResult> {
-    return { result: 'ok', reference, detail: 'captura simulada' };
-  }
-  async voidAuthorization(reference: string): Promise<PaymentResult> {
-    return { result: 'ok', reference, detail: 'anulación simulada' };
-  }
-  async refund(): Promise<PaymentResult> {
-    // Ni siquiera en la demo se simulan devoluciones: quedan para gestión manual.
-    return { result: 'unsupported', detail: 'Las devoluciones se gestionan manualmente.' };
+  authorize() { return this.unsupported(); }
+  capture() { return this.unsupported(); }
+  voidAuthorization() { return this.unsupported(); }
+  refund() { return this.unsupported(); }
+  /** Simulación del paso de pago de la demo. No es una autorización ni una captura. */
+  simulateCheckout(amountCents: number): { result: 'ok' | 'rejected'; detail: string } {
+    return amountCents % 100 === 13
+      ? { result: 'rejected', detail: 'Pago no completado (simulación de demo).' }
+      : { result: 'ok', detail: 'Simulación de demo: sin autorización ni captura.' };
   }
 }
 
-export function paymentGatewayFromEnv(name: string | undefined): PaymentGateway {
-  if (name === 'demo') return new DemoPaymentGateway();
+/** El modo demostración solo se habilita junto con DEMO_MODE. */
+export function paymentGatewayFromEnv(name: string | undefined, demoMode: boolean): PaymentGateway {
+  if (name === 'demo') {
+    if (!demoMode) throw new Error('PAYMENT_PROVIDER=demo requiere DEMO_MODE=true.');
+    return new DemoPaymentGateway();
+  }
   return new PendingPaymentGateway();
 }

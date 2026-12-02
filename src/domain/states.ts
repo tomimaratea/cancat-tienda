@@ -1,7 +1,7 @@
 /**
  * Estados del pedido. Un solo campo de estado por dimensión:
  *  - orders.status: ciclo comercial del pedido (esta máquina de estados).
- *  - orders.payment_status: lo que el procesador de pagos confirmó.
+ *  - orders.payment_status: lo que el procesador de pagos confirmó (o simulacion_demo en la demo).
  *  - orders.invoice_status: emisión de la factura por el comercio vendedor.
  */
 export const ORDER_STATUS = {
@@ -59,6 +59,11 @@ export const PAYMENT_STATUS = {
   /** Hay que devolver dinero y el procesador no lo permite automáticamente: gestión manual. */
   DEVOLUCION_PENDIENTE: 'devolucion_pendiente',
   DEVUELTO: 'devuelto',
+  /**
+   * Solo en modo demostración: el paso de pago se simuló SIN procesador. No hubo
+   * autorización ni captura ni dinero. Nunca se informa como cobro.
+   */
+  SIMULACION_DEMO: 'simulacion_demo',
 } as const;
 export type PaymentStatus = (typeof PAYMENT_STATUS)[keyof typeof PAYMENT_STATUS];
 

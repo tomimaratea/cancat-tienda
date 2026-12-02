@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { setup, placeOrder, pendingAttempt, order, get, run } from './helpers.js';
 import { respondToOffer, processTimeouts } from '../src/services/assignment.js';
 import { payAndConfirm, pendingOffersForMerchant, merchantOrderView, customerOrderView } from '../src/services/orders.js';
-import { PendingPaymentGateway } from '../src/integrations/payments.js';
+import { PendingPaymentGateway, DemoPaymentGateway, paymentGatewayFromEnv } from '../src/integrations/payments.js';
 import { all } from '../src/db/index.js';
 
 describe('recorrido de compra', () => {
@@ -142,5 +142,30 @@ describe('privacidad', () => {
     // Otro comercio no puede ver el pedido.
     const other = get<any>(ctx.db, 'SELECT id FROM merchants WHERE id != ? LIMIT 1', a.merchant_id).id;
     expect(merchantOrderView(ctx, other, id)).toBeUndefined();
+  });
+
+  it('modo demo: no simula autorización ni captura; registra simulacion_demo y lo dice en el correo', async () => {
+    const ctx = setup({ payments: new DemoPaymentGateway() });
+    const { id } = await placeOrder(ctx);
+    const a = pendingAttempt(ctx, id);
+    await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
+    const r = await payAndConfirm(ctx, id, true);
+    expect(r.ok).toBe(true);
+    const o = order(ctx, id);
+    expect(o.status).toBe('confirmado');
+    expect(o.payment_status).toBe('simulacion_demo');
+    expect(o.payment_reference).toBeNull();
+    const ops = all<any>(ctx.db, 'SELECT operation FROM payment_operations WHERE order_id = ?', id).map((x) => x.operation);
+    expect(ops).toEqual(['simulacion_demo']);
+    const mail = get<any>(ctx.db, 'SELECT body FROM emails WHERE order_id = ?', id);
+    expect(mail.body).toMatch(/no se procesó ningún pago/);
+    expect(mail.body).not.toMatch(/capturado/);
+    const g: { capture(r: string, a: number): Promise<unknown> } = new DemoPaymentGateway();
+    expect(await g.capture('x', 1)).toMatchObject({ result: 'unsupported' });
+  });
+
+  it('el modo demo de pagos solo se habilita con DEMO_MODE', () => {
+    expect(() => paymentGatewayFromEnv('demo', false)).toThrow();
+    expect(paymentGatewayFromEnv(undefined, true).mode).toBe('pending');
   });
 });

@@ -112,6 +112,7 @@ export const STORE_CONFIG = {
   },
   support: {
     email: 'PENDIENTE: casilla de atención de CanCat',
+    /** Disp. 954/2025 art. 6: si la atención es solo electrónica o telefónica, al menos 8 h en días hábiles. */
     hours: 'PENDIENTE: horario de atención',
     /** Canal web propio, siempre disponible. */
     webPath: '/ayuda',
@@ -119,9 +120,13 @@ export const STORE_CONFIG = {
     slaHours: 48,
   },
   /**
-   * Ley 24.240 art. 34 y CCyC art. 1110: 10 días corridos desde la celebración del
-   * contrato o la entrega del bien, lo último que ocurra. Configurable para que lo
-   * valide un abogado; el sistema NUNCA rechaza automáticamente una solicitud por plazo.
+   * Ley 24.240 art. 34 (texto según Ley 26.361) y CCyC art. 1110: 10 días corridos desde la
+   * celebración del contrato o la entrega del bien, lo último que ocurra; gastos de devolución a
+   * cargo del vendedor. Botón: Disposición SSDCyLC 954/2025 (derogó la Res. SCI 424/2020):
+   * sin registración ni trámite adicional y código de gestión dentro de 24 h. La Disposición
+   * DNDCyAC 3/2026 permite al proveedor prever pasos razonables de verificación de identidad;
+   * acá NO se agregan: el correo solo se usa para vincular la solicitud con el pedido.
+   * Configurable para que lo valide un abogado; el sistema NUNCA rechaza automáticamente.
    */
   withdrawalDays: 10,
   currency: 'ARS',

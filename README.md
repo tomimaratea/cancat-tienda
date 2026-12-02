@@ -20,7 +20,7 @@ DEMO_MODE=true PAYMENT_PROVIDER=demo ADMIN_TOKEN=elegí-uno npm start
 # http://localhost:3000            tienda
 # http://localhost:3000/comercio   portal de comercios (demo, sin contraseña)
 # http://localhost:3000/admin      administración (pide ADMIN_TOKEN)
-npm test                           # 38 tests
+npm test                           # 40 tests
 npm run build:demo                 # demo navegable en dist/demo/index.html
 npm run typecheck
 ```
@@ -28,7 +28,7 @@ npm run typecheck
 | Variable | Valores | Efecto |
 | --- | --- | --- |
 | `DEMO_MODE` | `true` / otro | Carga comercios ficticios, habilita el portal de comercios sin login y el aviso de demo |
-| `PAYMENT_PROVIDER` | `pendiente` (por defecto) / `demo` | `pendiente` no cobra y no confirma ventas; `demo` simula pagos sin dinero real |
+| `PAYMENT_PROVIDER` | `pendiente` (por defecto) / `demo` | `pendiente` no cobra y no confirma ventas. `demo` (solo con `DEMO_MODE=true`) no autoriza ni captura nada: registra el paso como `simulacion_demo` para poder recorrer la demo |
 | `ADMIN_TOKEN` | texto | Sin valor, `/admin` queda deshabilitado |
 | `DB_PATH` | ruta | Archivo SQLite (por defecto `./data/cancat.sqlite`) |
 | `LOGISTICS_PROVIDER` | `pendiente` (por defecto) / `simulada` | Operador logístico para comercios con envío tercerizado |
@@ -95,8 +95,10 @@ src/
    condición de IVA, domicilio, contacto), productos y cantidades, precio final con envío, plazo
    de entrega o retiro, medios de pago, garantía, cambios, arrepentimiento y atención. El stock
    queda reservado durante `reservationMinutes`.
-5. **Confirmar y pagar**: se autoriza y captura el pago. **Solo si el procesador lo confirma**,
-   el pedido pasa a `confirmado`, se descuenta el stock, se habilita la factura y se envía **un
+5. **Confirmar y pagar**: con un procesador real se autoriza y captura el pago. **Solo si el
+   procesador lo confirma**, el pedido pasa a `confirmado`. Hoy no hay procesador: con
+   `pendiente` el pedido queda en `aceptado_por_comercio` con pago `integracion_pendiente` y no
+   se confirma; en la demo el paso queda como `simulacion_demo`, sin autorización ni captura. Al confirmar se descuenta el stock, se habilita la factura y se envía **un
    único correo** de confirmación (garantizado por `UNIQUE(order_id, kind)`).
 6. **Seguimiento**: `enviado` o `listo_para_retiro`, y luego `entregado`. La factura la informa el comercio.
 
