@@ -146,7 +146,7 @@ export async function simulateScenario(ctx: Ctx, n = 30, days = 14, seed = 42) {
     let doneAt: number;
     if (o.delivery_method === 'envio') {
       const t1 = 60 + rnd() * 600;
-      later(t1, () => merchantUpdateFulfillment(ctx, m, id, 'enviado'));
+      later(t1, () => { merchantUpdateFulfillment(ctx, m, id, 'enviado'); });
       const ownFleet = get<any>(ctx.db, 'SELECT delivery_mode FROM merchants WHERE id = ?', m).delivery_mode === 'propia';
       doneAt = t1 + (ownFleet ? 120 + rnd() * 1800 : 160);
       // Algunos intentos de entrega fallan (simulado) con motivos de distintos responsables.
@@ -155,12 +155,12 @@ export async function simulateScenario(ctx: Ctx, n = 30, days = 14, seed = 42) {
         summary.faltasEntrega++;
         later(t1 + 30, () => { registerIssue(ctx, { orderId: id, kind: 'falta_entrega', reasonCode: code, detail: 'Intento de entrega fallido (simulado)', by: `comercio:${m}`, byMerchant: true }); });
       }
-      if (ownFleet) later(doneAt, () => merchantUpdateFulfillment(ctx, m, id, 'entregado', undefined, undefined, codeOf(id)));
+      if (ownFleet) later(doneAt, () => { merchantUpdateFulfillment(ctx, m, id, 'entregado', undefined, undefined, codeOf(id)); });
     } else {
       const t1 = 60 + rnd() * 240;
-      later(t1, () => merchantUpdateFulfillment(ctx, m, id, 'listo_para_retiro'));
+      later(t1, () => { merchantUpdateFulfillment(ctx, m, id, 'listo_para_retiro'); });
       doneAt = t1 + 120 + rnd() * 1200;
-      later(doneAt, () => merchantUpdateFulfillment(ctx, m, id, 'entregado', undefined, undefined, codeOf(id)));
+      later(doneAt, () => { merchantUpdateFulfillment(ctx, m, id, 'entregado', undefined, undefined, codeOf(id)); });
     }
     const x = rnd();
     if (x < 0.22) {

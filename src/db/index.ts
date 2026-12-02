@@ -26,6 +26,8 @@ export function migrate(db: DB): DB {
     ['delivery_verification_note', 'TEXT'], ['buyer_confirmed_at', 'TEXT'], ['buyer_problem_at', 'TEXT']] as const) {
     if (!ocols.has(c)) db.exec(`ALTER TABLE orders ADD COLUMN ${c} ${def}`);
   }
+  // Inicio del plazo total de asignación (se reinicia si hay que reasignar antes de cobrar).
+  if (!ocols.has('assignment_started_at')) db.exec('ALTER TABLE orders ADD COLUMN assignment_started_at TEXT');
   if (!ocols.has('cancel_reason_code')) db.exec('ALTER TABLE orders ADD COLUMN cancel_reason_code TEXT');
   const mcols = new Set((db.prepare('PRAGMA table_info(merchants)').all() as { name: string }[]).map((c) => c.name));
   // Vendedor directo CanCat (respaldo de última instancia): no compite en el ranking.

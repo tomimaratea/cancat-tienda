@@ -125,6 +125,9 @@ td,th{font-variant-numeric:tabular-nums}
 @media (max-width:560px){.added-toast .actions{width:100%}.added-toast .actions .btn{flex:1}}
 .back-link{margin:4px 0 8px;font-weight:600}.back-link a{text-decoration:none;display:inline-flex;align-items:center;min-height:44px}.back-link a:hover{text-decoration:underline}
 .buy-box{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+.pay-box{border:2px solid var(--brand);border-radius:12px;padding:12px 14px;margin:16px 0 8px;background:var(--card)}.pay-box .kv{margin:6px 0}
+.seller-line{margin:0 0 8px;font-size:16px;line-height:1.4}.seller-line strong{color:var(--ink)}
+@media (max-width:560px){.pay-box{margin-left:-6px;margin-right:-6px}.seller-line{font-size:15px}}
 [id^="p-"]{scroll-margin-top:120px}
 .filters-admin{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;align-items:end;margin:12px 0 4px}.filters-admin label{margin:0 0 4px;font-size:14px}
 .spark{display:inline-flex;align-items:flex-end;gap:2px;height:28px}.spark i{display:block;width:6px;background:var(--brand);border-radius:2px 2px 0 0}

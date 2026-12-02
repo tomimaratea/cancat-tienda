@@ -28,7 +28,9 @@ describe('web', () => {
     expect(co.status).toBe(303);
     const orderUrl = co.headers.location as string;
     const waiting = await request(app).get(orderUrl);
-    expect(waiting.text).toMatch(/Estamos preparando tu pedido/);
+    expect(waiting.text).toMatch(/Estamos confirmando tu pedido con un comercio de tu zona que puede cumplirlo/);
+    expect(waiting.text).not.toMatch(/preparando tu pedido|más cercano/i);
+    expect(waiting.text).toMatch(/menos de 5 minutos/);
     expect(get<any>(ctx.db, 'SELECT COUNT(*) n FROM order_buyers').n).toBe(0);
     expect(waiting.text).not.toMatch(/Pet Shop Demo|Mascotería|Veterinaria/); // el cliente no ve candidatos
 
@@ -49,6 +51,14 @@ describe('web', () => {
     expect(review.text).toMatch(/Precio final/);
     expect(review.text).toMatch(/Envío a domicilio/);
     expect(review.text).toMatch(/arrepentimiento/);
+    // Junto al botón de pago: quién vende y factura, quién atiende, precio final, envío, modalidad y plazo.
+    const box = review.text.slice(review.text.indexOf('class="pay-box"'), review.text.indexOf('</button>', review.text.indexOf('class="pay-box"')));
+    expect(box).toMatch(/Vende y factura: [^<]+<\/strong> · Atención del pedido: CanCat/);
+    expect(box).toMatch(/Precio final/);
+    expect(box).toMatch(/Envío<\/dt>/);
+    expect(box).toMatch(/Modalidad<\/dt><dd>Envío a domicilio/);
+    expect(box).toMatch(/Plazo<\/dt>/);
+    expect(box).toMatch(/<button/);
 
     const [path, qs] = orderUrl.split('?');
     const t = new URLSearchParams(qs).get('t')!;
@@ -60,6 +70,7 @@ describe('web', () => {
     expect(pay.status).toBe(303);
     const done = await request(app).get(orderUrl);
     expect(done.text).toMatch(/Compra confirmada/);
+    expect(done.text).toMatch(/Vende y factura: [^<]+<\/strong> · Atención del pedido: CanCat/);
 
     const orderId = get<any>(ctx.db, 'SELECT id FROM orders').id;
     const detail = await request(app).get(`/comercio/pedidos/${orderId}`).set('Cookie', mc);
@@ -178,7 +189,7 @@ describe('web', () => {
     }
   });
 
-  it('agregar al carrito te deja en la misma página y "Comprar ahora" va a la entrega', async () => {
+  it('agregar al carrito te deja en la misma página y "Comprar ahora" compra solo ese producto', async () => {
     const ctx = setup();
     const app = createApp(ctx, { adminToken: 'token-de-prueba' });
     const home = await request(app).get('/?especie=gato&precio_max=20000');
@@ -199,7 +210,20 @@ describe('web', () => {
     expect(prod.text).toContain('Comprar ahora');
     const buy = await request(app).post('/carrito/agregar').set('Cookie', cart).type('form')
       .send({ productId: 'p-silica-lavanda-38', quantity: 1, comprar: '1', volver: '/producto/p-silica-lavanda-38' });
-    expect(buy.headers.location).toBe('/checkout');
+    expect(buy.headers.location).toBe('/checkout?directo=1');
+    const direct = cookieFrom(buy, 'directo')!;
+    expect(cookieFrom(buy, 'cart')).toBeUndefined(); // el carrito no se toca
+    const both = `${cart}; ${direct}`;
+    const co = await request(app).get('/checkout?directo=1').set('Cookie', both);
+    expect(co.text).toContain('Comprás solo este producto');
+    expect(co.text).toContain('1 × Piedra Silica Lavanda');
+    expect(co.text).toContain('name="directo" value="1"');
+    const made = await request(app).post('/checkout').set('Cookie', both).type('form').send({ directo: '1', deliveryMethod: 'envio', postalCode: 'B1623XYZ' });
+    expect(made.status).toBe(303);
+    const items = get<any>(ctx.db, 'SELECT SUM(quantity) q FROM order_items');
+    expect(items.q).toBe(1); // solo el producto de "Comprar ahora", no las 2 unidades del carrito
+    const still = await request(app).get('/carrito').set('Cookie', cart);
+    expect(still.text).toMatch(/value="2"/); // el carrito sigue con lo que tenía
 
     for (const evil of ['//evil.example', 'https://evil.example', 'javascript:alert(1)', '/carrito']) {
       const r = await request(app).post('/carrito/agregar').set('Cookie', cart).type('form').send({ productId: 'p-silica-lavanda-38', quantity: 1, volver: evil });
@@ -226,7 +250,7 @@ describe('web', () => {
     const co = await request(app).post('/checkout').set('Cookie', cookieFrom(add, 'cart')!).type('form').send({ deliveryMethod: 'envio', postalCode: 'B1623XYZ' });
     ctx.clock.advanceMinutes(1);
     const page = await request(app).get(co.headers.location as string);
-    expect(page.text).toMatch(/Estamos preparando tu pedido/);
+    expect(page.text).toMatch(/Estamos confirmando tu pedido/);
     expect(page.text).toMatch(/el pedido espera que un comercio lo acepte/);
   });
 
@@ -240,7 +264,7 @@ describe('web', () => {
     const co = await request(app).post('/checkout').set('Cookie', cookieFrom(add, 'cart')!).type('form').send({ deliveryMethod: 'envio', postalCode: 'B1623XYZ' });
     const orderUrl = co.headers.location as string;
     const first = await request(app).get(orderUrl);
-    expect(first.text).toMatch(/Estamos preparando tu pedido/);
+    expect(first.text).toMatch(/Estamos confirmando tu pedido/);
     ctx.clock.advanceMinutes(0.2);
     const next = await request(app).get(orderUrl);
     expect(next.text).toMatch(/Tu pedido está listo para confirmar/);

@@ -4,10 +4,11 @@ import { Ctx } from '../../context.js';
 import { all, get } from '../../db/index.js';
 import { ORDER_STATUS, STATUS_LABEL } from '../../domain/states.js';
 import { logEvent, money } from '../../services/core.js';
-import { respondToOffer } from '../../services/assignment.js';
+import { assignmentWindow, pickupAlternativeAvailable, respondToOffer } from '../../services/assignment.js';
+import { getActiveConfig } from '../../services/scores.js';
 import {
-  alternativeNoticeAvailable, alternativeNoticeRequest, BuyerInput, cancelBeforePayment, createOrderFromCart, customerOrderView,
-  ensureCart, findOrderByToken, getCart, payAndConfirm, PaymentFlowError, requestAlternativeNotice, setCartItem, ValidationError,
+  alternativeNoticeAvailable, alternativeNoticeRequest, BuyerInput, cancelBeforePayment, conditionsKey, createOrderFromCart, customerOrderView,
+  ensureCart, findOrderByToken, getCart, payAndConfirm, PaymentFlowError, requestAlternativeNotice, retryAsPickup, setCartItem, ValidationError,
 } from '../../services/orders.js';
 import { confirmReceipt, deliveredByMerchant, DeliveryError, reportDeliveryProblem, VERIFICATION_LABEL } from '../../services/delivery.js';
 import { activeCatalogFilters, networkStock as catalogNetworkStock, searchCatalog, Sort, SORTS } from '../../services/catalog.js';
@@ -175,16 +176,21 @@ export function storeRoutes(ctx: Ctx): Router {
   // ---------- Paso 1: carrito ----------
 
   r.post('/carrito/agregar', (req, res) => {
-    const id = ensureCart(ctx, cookies(req).cart);
-    setCookie(res, 'cart', id);
     const productId = String(req.body.productId);
+    // "Comprar ahora" compra SOLO este producto: usa una compra aparte y deja el carrito como estaba.
+    const direct = req.body.comprar === '1';
+    const id = direct ? ensureCart(ctx) : ensureCart(ctx, cookies(req).cart);
     try {
       setCartItem(ctx, id, productId, Number(req.body.quantity) || 1, true);
     } catch {
       return res.status(400).send(page(req, 'Error', html`<h1>No pudimos agregar el producto</h1><p><a href="/">Volver al catálogo</a></p>`));
     }
-    // "Comprar ahora" va directo al paso de entrega; "Agregar al carrito" te deja donde estabas.
-    if (req.body.comprar === '1') return res.redirect(303, '/checkout');
+    if (direct) {
+      setCookie(res, 'directo', id, 60 * 60 * 2);
+      return res.redirect(303, '/checkout?directo=1');
+    }
+    setCookie(res, 'cart', id);
+    // "Agregar al carrito" te deja donde estabas.
     res.redirect(303, backWithAdded(req.body.volver, productId));
   });
 
@@ -232,8 +238,12 @@ export function storeRoutes(ctx: Ctx): Router {
 
   // ---------- Paso 2: entrega (solo CP y modalidad) ----------
 
+  const isDirect = (req: Request) => req.query.directo === '1' || req.body?.directo === '1';
+  const checkoutCartId = (req: Request) => (isDirect(req) ? cookies(req).directo : cookies(req).cart);
+
   const checkoutForm = (req: Request, values: any = {}, errors?: string[]) => {
-    const cart = getCart(ctx, cookies(req).cart);
+    const direct = isDirect(req);
+    const cart = getCart(ctx, checkoutCartId(req));
     const envio = values.deliveryMethod !== 'retiro';
     return page(req, 'Entrega', html`
       ${steps(2)}
@@ -241,6 +251,7 @@ export function storeRoutes(ctx: Ctx): Router {
       ${errorsBox(errors)}
       <div class="checkout">
         <form method="post" action="/checkout" class="card" novalidate>
+          ${direct ? html`<input type="hidden" name="directo" value="1">` : ''}
           <fieldset><legend>Modalidad</legend><div class="choices">
             <label class="choice"><input type="radio" name="deliveryMethod" value="envio" ${raw(envio ? 'checked' : '')}><span><strong>Envío a domicilio</strong><span class="small muted">Te lo llevamos a tu casa.</span></span></label>
             <label class="choice"><input type="radio" name="deliveryMethod" value="retiro" ${raw(!envio ? 'checked' : '')}><span><strong>Retiro en local</strong><span class="small muted">Lo retirás en un local cercano.</span></span></label>
@@ -254,12 +265,14 @@ export function storeRoutes(ctx: Ctx): Router {
           <p style="margin-top:20px"><button>Continuar</button></p>
           <p class="small muted">Todavía no te pedimos datos personales ni se cobra nada.</p>
         </form>
-        <aside>${cartSummary(cart)}<p><a href="/carrito">Editar carrito</a></p></aside>
+        <aside>${cartSummary(cart, direct ? 'Comprás solo este producto' : 'Tu pedido')}${direct
+          ? html`<p class="small muted">Tu carrito no cambia: lo que tenías ahí sigue guardado.</p>`
+          : html`<p><a href="/carrito">Editar carrito</a></p>`}</aside>
       </div>`);
   };
 
   r.get('/checkout', (req, res) => {
-    if (!getCart(ctx, cookies(req).cart).items.length) return res.redirect(303, '/carrito');
+    if (!getCart(ctx, checkoutCartId(req)).items.length) return res.redirect(303, '/carrito');
     res.send(checkoutForm(req));
   });
 
@@ -271,7 +284,7 @@ export function storeRoutes(ctx: Ctx): Router {
       couponCode: String(b.couponCode ?? ''),
     };
     try {
-      const cartId = cookies(req).cart;
+      const cartId = checkoutCartId(req);
       if (!cartId) return res.redirect(303, '/carrito');
       const o = await createOrderFromCart(ctx, cartId, input);
       res.redirect(303, `/pedido/${o.publicCode}?t=${o.token}`);
@@ -325,12 +338,28 @@ export function storeRoutes(ctx: Ctx): Router {
     const buyer = buyerFrom(req.body);
     const terms = req.body.termsAccepted === '1';
     try {
-      const out = await payAndConfirm(ctx, l.o.id, terms, buyer);
+      const cond = req.body.cond === undefined ? undefined : String(req.body.cond);
+      const out = await payAndConfirm(ctx, l.o.id, terms, buyer, cond);
       if (out.ok) return res.redirect(303, `/pedido/${l.o.public_code}?t=${l.token}`);
       return res.status(200).send(orderPage(req, l.o.id, l.token, { errors: [out.message], values: { ...buyer, termsAccepted: terms } }));
     } catch (e) {
       if (e instanceof ValidationError) return res.status(400).send(orderPage(req, l.o.id, l.token, { errors: e.errors, values: { ...buyer, termsAccepted: terms } }));
       if (e instanceof PaymentFlowError) return res.status(400).send(orderPage(req, l.o.id, l.token, { errors: [e.message], values: { ...buyer, termsAccepted: terms } }));
+      next(e);
+    }
+  });
+
+  r.post('/pedido/:code/reintentar-retiro', async (req, res, next) => {
+    const l = loadOrder(req, res);
+    if (!l) return;
+    try {
+      if (!pickupAlternativeAvailable(ctx, l.o.id)) {
+        return res.redirect(303, `/pedido/${l.o.public_code}?t=${l.token}&msg=${encodeURIComponent('El retiro en local ya no está disponible para estos productos.')}`);
+      }
+      const o = await retryAsPickup(ctx, l.o.id);
+      res.redirect(303, `/pedido/${o.publicCode}?t=${o.token}`);
+    } catch (e) {
+      if (e instanceof ValidationError) return res.status(400).send(orderPage(req, l.o.id, l.token, { errors: e.errors }));
       next(e);
     }
   });
@@ -398,6 +427,8 @@ export function storeRoutes(ctx: Ctx): Router {
       <li class="total"><span>${label}</span><span>${money(order.total_cents ?? order.subtotal_cents - order.discount_cents)}</span></li></ul>`;
     // Datos del vendedor: información obligatoria, en letra chica (la experiencia es de CanCat).
     const sellerCard = seller ? html`<p class="small muted seller-fine">Vende y factura: ${seller.legal_name} (${seller.trade_name}) · CUIT ${seller.cuit} · ${seller.iva_condition} · ${seller.legal_address} · ${seller.contact_email} · ${seller.contact_phone}.${seller.is_demo ? ' Vendedor ficticio de demostración.' : ''}</p>` : '';
+    // Vendedor visible donde se decide la compra: quién vende y factura, y quién atiende.
+    const sellerLine = seller ? html`<p class="seller-line"><strong>Vende y factura: ${seller.trade_name}</strong> · Atención del pedido: CanCat${seller.is_demo ? html` <span class="badge sim">ficticio</span>` : ''}</p>` : '';
     const supportLine = html`<p class="small">¿Dudas? <a href="/ayuda?pedido=${order.public_code}">Atención al cliente CanCat</a></p>`;
     const DELIVERY_STATES: string[] = [S.CONFIRMADO, S.DEMO_COMPLETADA, S.ENVIADO, S.LISTO_PARA_RETIRO, S.ENTREGADO];
     const byMerchant = deliveredByMerchant(ctx, order.id);
@@ -420,11 +451,13 @@ export function storeRoutes(ctx: Ctx): Router {
 
     // Paso 3a: buscando comercio.
     if (order.status === S.BUSCANDO_COMERCIO || order.status === S.RECIBIDO) {
-      return page(req, 'Preparando tu pedido', html`${steps(3)}${ref}
+      const win = assignmentWindow(ctx, order.id, getActiveConfig(ctx).cfg);
+      const mins = Math.max(1, Math.ceil(win.remainingMs / 60_000));
+      return page(req, 'Confirmando tu pedido', html`${steps(3)}${ref}
         <div class="checkout"><div class="stack">
           <div class="card status" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><div>
-            <h1 style="margin-top:0">Estamos preparando tu pedido</h1>
-            <p>En unos instantes vas a ver el precio final y el plazo de ${envio ? 'entrega' : 'retiro'}. Esta página se actualiza sola.</p>
+            <h1 style="margin-top:0">Estamos confirmando tu pedido con un comercio de tu zona que puede cumplirlo</h1>
+            <p>Te respondemos en menos de ${mins} ${mins === 1 ? 'minuto' : 'minutos'}. Después vas a ver quién vende, el precio final y el plazo de ${envio ? 'entrega' : 'retiro'} antes de pagar. Esta página se actualiza sola.</p>
             <p class="small muted">No se cobró nada.</p></div></div>
           <p class="small">Guardá el enlace de esta página para volver a tu pedido.</p>
           <form method="post" action="/pedido/${order.public_code}/cancelar"><input type="hidden" name="t" value="${token}"><button class="secondary">Cancelar pedido</button></form>
@@ -477,19 +510,33 @@ export function storeRoutes(ctx: Ctx): Router {
               <span>(Opcional) Quiero recibir por correo, enviadas por CanCat, promociones del vendedor de este pedido. Puedo darme de baja cuando quiera.</span></label>
             <label class="inline"><input type="checkbox" name="termsAccepted" value="1" required ${raw(values.termsAccepted ? 'checked' : '')}>
               <span>Revisé el precio final y las condiciones, y acepto los <a href="/legales/terminos" target="_blank">términos y condiciones</a>.</span></label>
+            <input type="hidden" name="cond" value="${conditionsKey(order)}">
+            <div class="pay-box" aria-label="Lo que vas a pagar">
+              ${sellerLine}
+              <dl class="kv">
+                <dt>Precio final</dt><dd><strong>${money(order.total_cents)}</strong></dd>
+                <dt>${envio ? 'Envío' : 'Retiro'}</dt><dd>${money(order.shipping_cents ?? 0)}</dd>
+                <dt>Modalidad</dt><dd>${envio ? 'Envío a domicilio' : 'Retiro en local'}</dd>
+                <dt>Plazo</dt><dd>${order.delivery_estimate}</dd>
+              </dl>
+              ${isDemoGateway ? html`<p class="notice small">Esto es una demo: al continuar no se hace ninguna compra, no se cobra, no se descuenta stock y no se emite factura.</p>` : ''}
+              <p style="margin:8px 0 0"><button class="block">${submitLabel}</button></p>
+            </div>
             ${sellerCard}
-            ${isDemoGateway ? html`<p class="notice small">Esto es una demo: al continuar no se hace ninguna compra, no se cobra, no se descuenta stock y no se emite factura.</p>` : ''}
-            <p><button class="block">${submitLabel}</button></p>
           </form>
           <form method="post" action="/pedido/${order.public_code}/cancelar"><input type="hidden" name="t" value="${token}"><button class="secondary">No quiero continuar</button></form>
         </div>
-        <aside><div class="card summary"><h2>Resumen</h2>${itemList}${priceLines()}<p class="small muted">Precios en pesos, IVA incluido. CanCat no suma otros cargos.</p></div>${supportLine}</aside></div>`);
+        <aside><div class="card summary"><h2>Resumen</h2>${sellerLine}${itemList}${priceLines()}<p class="small muted">Precios en pesos, IVA incluido. CanCat no suma otros cargos.</p></div>${supportLine}</aside></div>`);
     }
 
     // No concretado.
     if (order.status === S.CANCELADO) {
-      const noMerchant = order.cancel_reason === 'sin_comercio_disponible';
-      const why = noMerchant
+      const timedOut = order.cancel_reason === 'plazo_confirmacion_vencido';
+      const noMerchant = order.cancel_reason === 'sin_comercio_disponible' || timedOut;
+      const pickupOk = noMerchant && pickupAlternativeAvailable(ctx, orderId);
+      const why = timedOut
+        ? `No pudimos confirmar un comercio ${envio ? 'para el envío' : 'para el retiro'} dentro del plazo.`
+        : noMerchant
         ? 'En este momento no podemos preparar este pedido para tu zona.'
         : order.cancel_reason === 'reserva_vencida_sin_pago' ? 'Venció el tiempo para completar el pedido y liberamos la reserva.' : 'El pedido fue cancelado.';
       const noCharge = ['no_iniciado', 'integracion_pendiente', 'rechazado', 'simulacion_demo'].includes(order.payment_status);
@@ -500,6 +547,9 @@ export function storeRoutes(ctx: Ctx): Router {
         ${opts.notice ? html`<p class="success" role="status">${opts.notice}</p>` : ''}
         <div class="card"><p>${why}</p>
         <p><strong>${noCharge ? 'No se realizó ningún cargo y la compra no se confirmó.' : html`Estado del pago: ${order.payment_status}. Si hubo un cargo, lo gestionamos y te contactamos.`}</strong></p></div>
+        ${pickupOk ? html`<section class="card" aria-labelledby="retiro" style="margin-top:16px"><h2 id="retiro">Podés retirarlo en un local</h2>
+          <p>Hay un comercio de tu zona que hoy puede preparar estos mismos productos para retiro. Antes de pagar vas a ver quién vende, la dirección y el plazo.</p>
+          <form method="post" action="/pedido/${order.public_code}/reintentar-retiro"><input type="hidden" name="t" value="${token}"><button>Intentar con retiro en local</button></form></section>` : ''}
         ${noMerchant ? html`<section class="card" aria-labelledby="aviso" style="margin-top:16px"><h2 id="aviso">¿Querés que te avisemos?</h2>
           ${alternativeNoticeAvailable(ctx)
             ? req2 ? html`<p>Ya registramos tu pedido de aviso. Te enviamos un único correo si aparece una alternativa.</p>`
@@ -518,6 +568,7 @@ export function storeRoutes(ctx: Ctx): Router {
         <div class="notice"><strong>Recorrido de demostración.</strong> No se procesó ningún pago (no hay procesador conectado), no se descontó stock y no corresponde factura. La entrega es ficticia.</div>
         <div class="checkout" style="margin-top:16px"><div class="stack">
           <section class="card"><h2>Estado</h2>
+            ${sellerLine}
             <p>${order.status === S.DEMO_COMPLETADA ? 'Demo completada' : html`${STATUS_LABEL[order.status as keyof typeof STATUS_LABEL]} <span class="badge sim">simulado</span>`}</p>
             <dl class="kv"><dt>Pago</dt><dd>No se procesó ningún pago.</dd><dt>Factura</dt><dd>No corresponde: no hubo venta.</dd>
             <dt>${envio ? 'Envío' : 'Retiro'}</dt><dd>${order.delivery_estimate} <span class="badge sim">simulado</span></dd></dl></section>
@@ -525,14 +576,14 @@ export function storeRoutes(ctx: Ctx): Router {
           ${sellerCard}
           ${secondaryLinks}
         </div>
-        <aside><div class="card summary"><h2>Resumen</h2>${itemList}${priceLines('Total de referencia (no cobrado)')}</div></aside></div>`);
+        <aside><div class="card summary"><h2>Resumen</h2>${sellerLine}${itemList}${priceLines('Total de referencia (no cobrado)')}</div></aside></div>`);
     }
 
     // Paso 4 real: solo con pago capturado por un procesador.
     return page(req, 'Tu pedido', html`${steps(4)}${ref}
       <h1>${order.status === S.CONFIRMADO ? '¡Compra confirmada!' : STATUS_LABEL[order.status as keyof typeof STATUS_LABEL]}</h1>
       <div class="checkout"><div class="stack">
-        <section class="card"><h2>Estado</h2><dl class="kv">
+        <section class="card"><h2>Estado</h2>${sellerLine}<dl class="kv">
           <dt>${envio ? 'Envío' : 'Retiro'}</dt><dd>${order.delivery_estimate}</dd>
           <dt>Factura</dt><dd>${invoice?.status === 'informada_por_comercio'
             ? html`El vendedor informó la factura ${invoice.invoice_type} ${invoice.invoice_number} (${fmtDate(invoice.informed_at)}).`
@@ -542,7 +593,7 @@ export function storeRoutes(ctx: Ctx): Router {
         ${sellerCard}
         ${secondaryLinks}
       </div>
-      <aside><div class="card summary"><h2>Resumen</h2>${itemList}${priceLines('Total')}</div></aside></div>`);
+      <aside><div class="card summary"><h2>Resumen</h2>${sellerLine}${itemList}${priceLines('Total')}</div></aside></div>`);
   }
 
   return r;

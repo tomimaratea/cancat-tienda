@@ -170,6 +170,23 @@ export async function createOrderFromCart(ctx: Ctx, cartId: string, input: Searc
 }
 
 /**
+ * Pedido no concretado por envío: vuelve a intentar los mismos productos con retiro en local.
+ * Crea un pedido nuevo (el anterior queda cancelado, sin cargo). Solo se ofrece si hay un
+ * comercio que hoy puede prepararlo (ver pickupAlternativeAvailable).
+ */
+export async function retryAsPickup(ctx: Ctx, orderId: string) {
+  const o = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ?', orderId);
+  if (!o || o.status !== ORDER_STATUS.CANCELADO || o.delivery_method !== 'envio') throw new ValidationError(['Este pedido no se puede reintentar con retiro.']);
+  const cartId = ensureCart(ctx);
+  for (const it of all<any>(ctx.db, 'SELECT product_id, quantity FROM order_items WHERE order_id = ?', orderId)) {
+    setCartItem(ctx, cartId, it.product_id, it.quantity, true);
+  }
+  const out = await createOrderFromCart(ctx, cartId, { postalCode: o.postal_code, deliveryMethod: 'retiro', couponCode: o.coupon_code ?? '' });
+  logEvent(ctx, orderId, 'reintento_con_retiro', 'cliente', { pedido_nuevo: out.publicCode });
+  return out;
+}
+
+/**
  * Guarda los datos del comprador. Solo se permite con un comercio que ya aceptó el pedido:
  * antes de eso no se piden ni se guardan datos personales.
  */
@@ -228,11 +245,19 @@ export class PaymentFlowError extends Error {}
  * Último paso de compra. Solo es posible con comercio asignado y stock reservado.
  * La venta queda confirmada únicamente si el procesador confirma el pago.
  */
-export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: boolean, buyer?: BuyerInput) {
+export const CONDITIONS_CHANGED_MESSAGE = 'Cambió el vendedor o alguna condición del pedido (precio, envío o plazo). Revisá los datos actualizados y confirmá de nuevo. No se cobró nada.';
+
+export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: boolean, buyer?: BuyerInput, expectedConditions?: string) {
   const order = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ?', orderId);
   if (!order) throw new PaymentFlowError('Pedido inexistente');
   if (order.status !== ORDER_STATUS.ACEPTADO_POR_COMERCIO || !order.assigned_merchant_id) {
     throw new PaymentFlowError('El pedido todavía no tiene un comercio vendedor confirmado.');
+  }
+  // Lo que el comprador vio (vendedor, precio, envío, modalidad y plazo) tiene que coincidir con
+  // lo que se va a cobrar. Si cambió algo, no se cobra: se le pide que revise y confirme de nuevo.
+  if (expectedConditions !== undefined && expectedConditions !== conditionsKey(order)) {
+    logEvent(ctx, orderId, 'condiciones_cambiaron_antes_de_cobrar', 'sistema', { vistas: expectedConditions, vigentes: conditionsKey(order) });
+    throw new PaymentFlowError(CONDITIONS_CHANGED_MESSAGE);
   }
   if (!termsAccepted) throw new PaymentFlowError('Tenés que aceptar las condiciones de la compra.');
   if (Date.parse(order.reservation_expires_at) < ctx.clock.now().getTime()) {
@@ -555,6 +580,29 @@ export function merchantOrders(ctx: Ctx, merchantId: string) {
   );
 }
 
+/**
+ * Condiciones que el comprador vio antes de pagar: vendedor, importes, modalidad y plazo.
+ * Si cambian entre que se muestran y el cobro, hay que volver a confirmarlas.
+ */
+export function conditionsKey(o: any): string {
+  return [o.assigned_merchant_id ?? '', o.subtotal_cents, o.discount_cents, o.shipping_cents ?? '', o.total_cents ?? '', o.delivery_method, o.delivery_estimate ?? ''].join('|');
+}
+
+/**
+ * Pedido cobrado que el vendedor no puede cumplir: no se reasigna en silencio. Se abre un caso
+ * de atención para que CanCat gestione con el comprador (reintegro o alternativa).
+ */
+export async function escalatePaidCancellation(ctx: Ctx, orderId: string) {
+  const o = get<any>(ctx.db, `SELECT o.*, b.full_name, b.email FROM orders o LEFT JOIN order_buyers b ON b.order_id = o.id WHERE o.id = ?`, orderId);
+  if (!o || o.payment_status !== PAYMENT_STATUS.DEVOLUCION_PENDIENTE || !o.email) return null;
+  if (get(ctx.db, "SELECT 1 FROM order_events WHERE order_id = ? AND type = 'derivado_a_soporte'", orderId)) return null;
+  const { createTicket } = await import('./customer-care.js');
+  const t = await createTicket(ctx, { kind: 'reclamo', orderCode: o.public_code, fullName: o.full_name, email: o.email,
+    message: 'Caso interno: el vendedor canceló un pedido ya cobrado. Contactar al comprador para reintegro o alternativa (no se reasignó automáticamente).' });
+  logEvent(ctx, orderId, 'derivado_a_soporte', 'sistema', { motivo: 'cancelacion_del_vendedor_con_cobro', ticket: (t as any).code ?? null });
+  return t;
+}
+
 export function merchantUpdateFulfillment(
   ctx: Ctx,
   merchantId: string,
@@ -573,6 +621,7 @@ export function merchantUpdateFulfillment(
     if (!pre) throw new PaymentFlowError('Pedido inexistente');
     verified = checkDeliveryCode(ctx, pre, deliveryCode, `comercio:${merchantId}`);
   }
+  let reassign = false;
   tx(ctx.db, () => {
     const o = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ? AND assigned_merchant_id = ?', orderId, merchantId);
     if (!o) throw new PaymentFlowError('Pedido inexistente');
@@ -597,6 +646,16 @@ export function merchantUpdateFulfillment(
         delivered_at: ctx.clock.now().toISOString(),
         delivery_verified_by: verified ? 'codigo_comprador' : null,
       }, { nota: note ?? null, verificacion: verified ? 'codigo_comprador' : 'sin_codigo', ...sim });
+    } else if (o.status === ORDER_STATUS.ACEPTADO_POR_COMERCIO && ![PAYMENT_STATUS.AUTORIZADO, PAYMENT_STATUS.CAPTURADO].includes(o.payment_status)) {
+      // Aceptó pero no puede cumplir y todavía no se cobró: se libera el stock y se vuelve a
+      // buscar vendedor. El comprador tendrá que revisar y confirmar las condiciones nuevas.
+      registerIssue(ctx, { orderId, kind: 'cancelacion', reasonCode: reasonCode!, detail: note, by: actor, byMerchant: true });
+      releaseReservations(ctx, orderId);
+      transition(ctx, orderId, ORDER_STATUS.BUSCANDO_COMERCIO, actor, {
+        assigned_merchant_id: null, shipping_cents: null, total_cents: null, delivery_estimate: null,
+        reservation_expires_at: null, assignment_started_at: ctx.clock.now().toISOString(),
+      }, { nota: note ?? null, motivo: reasonCode, reasignacion: 'antes_de_cobrar', ...sim });
+      reassign = true;
     } else {
       // Cancelación por el comercio después de confirmada: devolución a gestionar (no se simula
       // ningún reintegro). Cuenta en su puntaje solo si el motivo es responsabilidad del comercio;
@@ -609,6 +668,9 @@ export function merchantUpdateFulfillment(
       registerIssue(ctx, { orderId, kind: 'cancelacion', reasonCode: reasonCode!, detail: note, by: actor, byMerchant: true });
     }
   });
+  const after = get<any>(ctx.db, 'SELECT payment_status FROM orders WHERE id = ?', orderId);
+  /** reassign: hay que buscar otro vendedor (sin cobro). escalate: cobrado, derivar a soporte. */
+  return { reassign, escalate: action === 'cancelar' && after?.payment_status === PAYMENT_STATUS.DEVOLUCION_PENDIENTE };
 }
 
 export function merchantReportInvoice(ctx: Ctx, merchantId: string, orderId: string, type: string, number: string) {

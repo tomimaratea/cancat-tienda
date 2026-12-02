@@ -3,7 +3,7 @@ import { all, get, run, tx } from '../db/index.js';
 import { CandidateInput, evaluateCandidate, Evaluation, haversineKm, rankCandidates } from '../domain/ranking.js';
 import { CANCEL_REASON, ORDER_STATUS, PAYMENT_STATUS } from '../domain/states.js';
 import { addMinutes, logEvent, money, queueEmailOnce, transition } from './core.js';
-import { ActiveConfig, currentScore, getConfigVersion } from './scores.js';
+import { ActiveConfig, currentScore, getActiveConfig, getConfigVersion } from './scores.js';
 import { IssueError, resolveReason } from './issues.js';
 import { decideOnboarding, OnboardingDecision } from './onboarding.js';
 import { fallbackMinutes } from './onboarding.js';
@@ -35,7 +35,8 @@ export function slotOrders(ctx: Ctx, merchantId: string, slot: { start: string; 
 
 /** Inicio de la búsqueda de comercio (primera oferta) y minutos que quedan del plazo total. */
 export function assignmentWindow(ctx: Ctx, orderId: string, cfg: { assignmentTotalMinutes?: number; offerTimeoutMinutes: number }) {
-  const first = get<{ t: string | null }>(ctx.db, 'SELECT MIN(offered_at) t FROM assignment_attempts WHERE order_id = ?', orderId)!.t;
+  const started = get<{ s: string | null }>(ctx.db, 'SELECT assignment_started_at s FROM orders WHERE id = ?', orderId)?.s;
+  const first = started ?? get<{ t: string | null }>(ctx.db, 'SELECT MIN(offered_at) t FROM assignment_attempts WHERE order_id = ?', orderId)!.t;
   const now = ctx.clock.now().getTime();
   const totalMs = (cfg.assignmentTotalMinutes ?? 60) * 60_000;
   const start = first ? Date.parse(first) : now;
@@ -60,10 +61,12 @@ export function availableStock(ctx: Ctx, merchantId: string, productId: string, 
 }
 
 /** Evalúa a todos los comercios para un pedido. No modifica nada salvo snapshots de puntaje. */
-export function evaluateMerchantsForOrder(ctx: Ctx, orderId: string, active = orderConfig(ctx, orderId), opts: { operator?: boolean } = {}): Evaluation[] {
+export function evaluateMerchantsForOrder(ctx: Ctx, orderId: string, active = orderConfig(ctx, orderId), opts: { operator?: boolean; deliveryMethod?: 'envio' | 'retiro'; fresh?: boolean } = {}): Evaluation[] {
   const db = ctx.db;
   const now = ctx.clock.now();
-  const order = get<any>(db, 'SELECT * FROM orders WHERE id = ?', orderId)!;
+  const stored = get<any>(db, 'SELECT * FROM orders WHERE id = ?', orderId)!;
+  // deliveryMethod permite evaluar una alternativa (por ejemplo, retiro) sin tocar el pedido.
+  const order = opts.deliveryMethod ? { ...stored, delivery_method: opts.deliveryMethod } : stored;
   const items = all<any>(db, 'SELECT product_id, quantity FROM order_items WHERE order_id = ?', orderId);
   const pc = get<any>(db, 'SELECT * FROM postal_codes WHERE code = ?', order.postal_code);
   // CanCat como vendedor directo no compite: solo entra como respaldo de última instancia.
@@ -73,7 +76,7 @@ export function evaluateMerchantsForOrder(ctx: Ctx, orderId: string, active = or
 
   return merchants.map((m) => {
     const covers = !!get(db, 'SELECT 1 FROM merchant_coverage WHERE merchant_id = ? AND postal_code = ?', m.id, order.postal_code);
-    const attempted = !!get(db, 'SELECT 1 FROM assignment_attempts WHERE order_id = ? AND merchant_id = ?', orderId, m.id);
+    const attempted = !opts.fresh && !!get(db, 'SELECT 1 FROM assignment_attempts WHERE order_id = ? AND merchant_id = ?', orderId, m.id);
     const load = get<{ n: number }>(
       db,
       `SELECT COUNT(*) n FROM assignment_attempts a JOIN orders o ON o.id = a.order_id
@@ -116,6 +119,16 @@ export function evaluateMerchantsForOrder(ctx: Ctx, orderId: string, active = or
     };
     return evaluateCandidate(input, active.cfg, now);
   });
+}
+
+/**
+ * ¿Hay hoy un comercio que pueda preparar estos mismos productos para retiro en la zona?
+ * Se usa para ofrecer el retiro solo cuando existe de verdad (no se promete una alternativa vacía).
+ */
+export function pickupAlternativeAvailable(ctx: Ctx, orderId: string): boolean {
+  const o = get<any>(ctx.db, 'SELECT delivery_method FROM orders WHERE id = ?', orderId);
+  if (!o || o.delivery_method === 'retiro') return false;
+  return evaluateMerchantsForOrder(ctx, orderId, getActiveConfig(ctx), { deliveryMethod: 'retiro', fresh: true }).some((e) => e.eligible);
 }
 
 /** Para envíos: flota propia del comercio o cotización del operador logístico. */

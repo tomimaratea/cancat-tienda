@@ -5,11 +5,11 @@ import { deliveredByMerchant, VERIFICATION_LABEL } from '../../services/delivery
 import { Ctx } from '../../context.js';
 import { all, get } from '../../db/index.js';
 import { STATUS_LABEL } from '../../domain/states.js';
-import { OfferError, respondToOffer } from '../../services/assignment.js';
+import { OfferError, offerNext, respondToOffer } from '../../services/assignment.js';
 import { money } from '../../services/core.js';
 import { ticketsForMerchant, withdrawalsForMerchant } from '../../services/customer-care.js';
 import {
-  merchantOrders, merchantOrderView, merchantReportInvoice, merchantUpdateFulfillment, pendingOffersForMerchant, updateInventory,
+  merchantOrders, merchantOrderView, merchantReportInvoice, merchantUpdateFulfillment, pendingOffersForMerchant, updateInventory, escalatePaidCancellation,
 } from '../../services/orders.js';
 import { cookies, setCookie } from '../cookies.js';
 import { errorsBox, fmtDate, html, layout, Raw } from '../html.js';
@@ -161,11 +161,15 @@ export function merchantRoutes(ctx: Ctx): Router {
           <button>Informar factura</button></form></div>`}` : ''}`));
   });
 
-  r.post('/pedidos/:id/estado', auth, (req, res) => {
+  r.post('/pedidos/:id/estado', auth, async (req, res) => {
     const a = String(req.body.action);
     if (!['enviado', 'listo_para_retiro', 'entregado', 'cancelar'].includes(a)) return res.redirect(303, `/comercio/pedidos/${req.params.id}`);
     try {
-      merchantUpdateFulfillment(ctx, res.locals.merchant.id, req.params.id, a as any, String(req.body.note ?? '').trim() || undefined, req.body.reasonCode ? String(req.body.reasonCode) : undefined, req.body.deliveryCode ? String(req.body.deliveryCode) : undefined);
+      const out = merchantUpdateFulfillment(ctx, res.locals.merchant.id, req.params.id, a as any, String(req.body.note ?? '').trim() || undefined, req.body.reasonCode ? String(req.body.reasonCode) : undefined, req.body.deliveryCode ? String(req.body.deliveryCode) : undefined);
+      // Sin cobro: se busca otro vendedor. Con cobro: no se reasigna, se deriva a atención.
+      if (out.reassign) await offerNext(ctx, req.params.id);
+      if (out.escalate) await escalatePaidCancellation(ctx, req.params.id);
+      if (out.reassign || a === 'cancelar') return res.redirect(303, '/comercio/panel');
       res.redirect(303, `/comercio/pedidos/${req.params.id}`);
     } catch (e: any) {
       res.redirect(303, `/comercio/pedidos/${req.params.id}?msg=${encodeURIComponent(e.message)}`);

@@ -26,7 +26,8 @@ export const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   [S.RECIBIDO]: [S.BUSCANDO_COMERCIO, S.CANCELADO],
   [S.BUSCANDO_COMERCIO]: [S.ACEPTADO_POR_COMERCIO, S.CANCELADO],
   // El comercio aceptó y reservó stock; falta que el cliente revise y pague.
-  [S.ACEPTADO_POR_COMERCIO]: [S.CONFIRMADO, S.DEMO_COMPLETADA, S.CANCELADO],
+  // Volver a buscar: el vendedor que aceptó no puede cumplir y todavía no se cobró nada.
+  [S.ACEPTADO_POR_COMERCIO]: [S.CONFIRMADO, S.DEMO_COMPLETADA, S.CANCELADO, S.BUSCANDO_COMERCIO],
   [S.CONFIRMADO]: [S.ENVIADO, S.LISTO_PARA_RETIRO, S.CANCELADO, S.ARREPENTIMIENTO_SOLICITADO],
   // En la demo el recorrido sigue (envío, retiro, entrega) con el pedido marcado is_simulation = 1.
   [S.DEMO_COMPLETADA]: [S.ENVIADO, S.LISTO_PARA_RETIRO, S.CANCELADO, S.ARREPENTIMIENTO_SOLICITADO],
