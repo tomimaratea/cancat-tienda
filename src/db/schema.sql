@@ -171,6 +171,9 @@ CREATE TABLE IF NOT EXISTS orders (
   created_at            TEXT NOT NULL,
   updated_at            TEXT NOT NULL,
   confirmed_at          TEXT,
+  -- Solo demo: el recorrido se completó SIN venta real (sin pago, sin stock consumido, sin factura).
+  is_simulation         INTEGER NOT NULL DEFAULT 0,
+  demo_completed_at     TEXT,
   delivered_at          TEXT
 );
 CREATE TABLE IF NOT EXISTS order_items (

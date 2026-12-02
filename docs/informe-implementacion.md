@@ -22,14 +22,17 @@ En esta revisión:
 | Archivo | Cambio |
 | --- | --- |
 | `src/integrations/payments.ts` | La interfaz suma `mode` (`processor`, `pending` o `demo_simulation`). El modo demo ya **no simula autorización, captura, anulación ni devolución**: esas operaciones devuelven `unsupported`. `paymentGatewayFromEnv` rechaza `demo` si no está `DEMO_MODE`. |
-| `src/services/orders.ts` | `payAndConfirm` separa los tres modos. Sin procesador, no confirma la venta y deja el pago en `integracion_pendiente`. En la demo, registra `simulacion_demo` (sin referencia ni captura). Con procesador, autoriza y captura, y anula si algo falla. La confirmación pasa a `finalizeConfirmedOrder`. El correo dice la verdad sobre el pago. |
-| `src/domain/states.ts` | Estado de pago nuevo `simulacion_demo`, separado de `capturado`. |
-| `src/web/routes/store.ts` | El seguimiento muestra si el pago fue acreditado por el procesador o es una demo sin pago. El catálogo suma fotos, categoría y enlace a la ficha de CanCat. |
+| `src/services/orders.ts` | `payAndConfirm` separa los tres modos. Sin procesador, no confirma la venta y deja el pago en `integracion_pendiente`. Con procesador, autoriza y captura, y anula si algo falla; solo entonces `finalizeConfirmedOrder` confirma, consume stock, habilita la factura y envía "Tu compra quedó confirmada". En la demo, `completeDemoOrder` cierra el recorrido como **`demo_completada`**: no consume stock (libera la reserva), no crea factura, marca el envío y cada paso posterior como simulados y envía un único correo "[DEMO] ... (no es una compra)". `merchantReportInvoice` rechaza pedidos demo. |
+| `src/domain/states.ts`, `src/services/core.ts` | Estado de pedido nuevo `demo_completada` y estado de pago `simulacion_demo`. `transition()` impide pasar a `confirmado` sin comercio asignado y pago `capturado`, y a `demo_completada` fuera de `DEMO_MODE` o sin `simulacion_demo`. |
+| `src/db/schema.sql`, `src/db/index.ts` | Columnas `is_simulation` y `demo_completed_at` en `orders`, con migración. |
+| `src/web/routes/store.ts`, `merchant.ts`, `admin.ts`, `src/services/dashboard.ts` | El cliente ve "Demo completada: esto no es una compra" (nunca "¡Compra confirmada!"). El comercio ve el pedido rotulado como simulado y sin formulario de factura. El tablero separa ventas confirmadas (pago capturado) de recorridos demo completados y entregas simuladas. El catálogo suma fotos, categoría y enlace a la ficha de CanCat. |
+| `src/services/simulation.ts` | El simulador cuenta recorridos demo completados y ya no informa facturas. |
+| `.github/workflows/ci.yml` | CI en GitHub Actions: `npm ci`, typecheck, tests y build de la demo (sin publicarla). |
 | `src/web/routes/care.ts` | Textos del botón de arrepentimiento: los gastos de devolución no corren por cuenta del cliente, el código se da en el momento y la página avisa de las excepciones legales sin rechazar automáticamente. |
 | `src/config/defaults.ts` | Fuentes legales vigentes del arrepentimiento y requisito de horario de atención (Disp. 954/2025, art. 6). |
 | `src/server.ts` | Pasa `DEMO_MODE` al selector de pagos. |
 | `src/db/catalog-cancat.ts`, `schema.sql`, `index.ts`, `seed.ts` | Catálogo con 18 productos reales de CanCat (precios de referencia). Columnas `category`, `image_url` y `source_url`, con migración para bases ya creadas. |
-| `test/*.ts` | Procesador falso **solo en tests** para probar autorizar, capturar y anular. Tests nuevos del modo demo sin captura y del catálogo. 40 tests. |
+| `test/*.ts` | Procesador falso **solo en tests** para probar autorizar, capturar y anular. Tests del modo demo (`demo_completada`, stock intacto, sin factura, correo y pantalla sin "confirmada"), de las guardas de transición y del catálogo. 43 tests. |
 | `docs/revision-legal-y-fiscal.md`, `docs/logistica.md`, `README.md` | Normas vigentes con enlaces, semántica de pagos y catálogo. |
 
 Ya existía de iteraciones anteriores, sin cambios de fondo:
@@ -65,7 +68,10 @@ Ya existía de iteraciones anteriores, sin cambios de fondo:
    - **Con procesador real:** autoriza y captura. Solo con la captura confirmada el pedido pasa
      a `confirmado`. Recién ahí se descuenta el stock, se habilita la factura del comercio y se
      encola **un único** correo (`UNIQUE(order_id, kind)`).
-   - **Sin procesador (hoy):** el pedido no se confirma.
+   - **Sin procesador (hoy):** el pedido no se confirma; el pago queda `integracion_pendiente`.
+   - **Demo (`DEMO_MODE=true`):** el recorrido termina en `demo_completada`, con la leyenda
+     "esto no es una compra". No hay pago, no se descuenta stock y no corresponde factura. El
+     correo, el envío y los pasos de entrega posteriores quedan marcados como simulados.
 6. Si nadie puede tomar el pedido, se cancela con `sin_comercio_disponible`, sin cobro y con un
    único aviso.
 
@@ -98,8 +104,9 @@ comercios.
   marcar sin stock. Si vence, el intento queda `sin_respuesta` y pasa al siguiente candidato,
   hasta `maxAttempts`. Todo queda en `assignment_attempts` con sus marcas de tiempo.
 - **Privacidad:** los candidatos ven solo productos, cantidades, CP, localidad y modalidad. El
-  comercio que acepta ve los datos del comprador recién con la compra confirmada, y cada
-  revelación queda en `buyer_data_disclosures`.
+  comercio que acepta ve los datos del comprador recién con la compra confirmada (en la demo,
+  con el recorrido completado, y la revelación se registra con finalidad "demo (simulado)"), y
+  cada revelación queda en `buyer_data_disclosures`.
 
 ## 3. Integraciones conectadas y pendientes
 
@@ -109,7 +116,7 @@ comercios.
 | Correo | **Solo bandeja interna** (`OutboxOnly`): los correos quedan en `emails` con estado `en_cola_sin_proveedor`. | Proveedor de envío, dominio y remitente verificados. |
 | Facturación | **Pendiente** (`InvoiceVerifier`): el comercio informa tipo y número y el sistema muestra "informada por el comercio", sin verificarla. | Decidir si se verifica contra ARCA y cómo. La factura la emite el comercio; CanCat no emite por la venta. |
 | Logística | **Pendiente** (`PendingLogisticsProvider`). En la demo hay un operador simulado. | Operador, tarifas, cobertura y credenciales, y quién lo contrata (ver `docs/logistica.md`). |
-| Modo demo | Solo con `DEMO_MODE=true`. Pagos `simulacion_demo` sin autorización ni captura. Comercios ficticios rotulados. | No aplica en producción. |
+| Modo demo | Solo con `DEMO_MODE=true`. Pagos `simulacion_demo` sin autorización ni captura; pedidos `demo_completada`, nunca `confirmado`; sin consumo de stock ni factura. Comercios ficticios rotulados. | No aplica en producción. |
 
 No verifiqué ninguna integración real porque no existe ninguna.
 
@@ -179,24 +186,25 @@ Detalle en `docs/revision-legal-y-fiscal.md`. Resumen:
 
 ## 6. Limitaciones y comprobaciones
 
-**Comprobado:**
+**Comprobado** (localmente y en CI; la evidencia verificable es la corrida de GitHub Actions
+del PR, enlazada en su descripción):
 
-- `npx tsc --noEmit` sin errores.
-- `npx vitest run`: 40 tests pasan. Cubren:
-  - flujo completo;
+- `npx tsc --noEmit -p .` sin errores.
+- `npx vitest run`: 43 tests pasan. Cubren:
+  - flujo completo con procesador de prueba;
   - reintentos por rechazo, sin stock y vencimiento;
   - un solo correo;
   - privacidad de candidatos;
   - pago pendiente sin confirmación;
-  - modo demo sin autorización ni captura;
+  - modo demo: termina en `demo_completada`, sin autorización ni captura, inventario intacto,
+    reserva liberada, sin factura, correo y pantalla sin "confirmada";
+  - guardas de transición: no se llega a `confirmado` sin pago capturado ni a
+    `demo_completada` fuera del modo demo;
   - rechazo de pago;
   - arrepentimiento sin login;
   - puntaje sin volumen ni precio de reventa;
   - cupones y catálogo.
-- `npm run build:demo` genera la demo. La abrí localmente con Chromium:
-  - el catálogo carga con fotos;
-  - en la lista de pedidos simulados no aparece ningún pago "capturado" (22 `simulacion_demo`);
-  - el botón de arrepentimiento muestra los textos nuevos.
+- `npm run build:demo` genera la demo localmente (no se publicó).
 
 **No comprobado o con límites:**
 
@@ -207,4 +215,5 @@ Detalle en `docs/revision-legal-y-fiscal.md`. Resumen:
 - La base es SQLite con un proceso único.
 - Los precios del catálogo son de referencia.
 - La demo publicada **no** se actualizó con estos cambios, porque la especificación pide no
-  publicar. Muestra la versión anterior, que todavía registraba pagos demo como "capturados".
+  publicar. Muestra una versión anterior que todavía presenta el cierre de la demo como
+  "compra confirmada" y descuenta stock; el código de este PR ya no lo hace.

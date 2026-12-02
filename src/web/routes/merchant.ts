@@ -74,7 +74,7 @@ export function merchantRoutes(ctx: Ctx): Router {
         </form></div>`)}
       <h2>Mis pedidos</h2>
       <div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Estado</th><th>Total</th><th>Factura</th><th></th></tr></thead><tbody>
-      ${orders.map((o: any) => html`<tr><td>${o.public_code}</td><td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}</td><td>${money(o.total_cents)}</td><td>${o.invoice_status}</td><td><a href="/comercio/pedidos/${o.id}">Ver</a></td></tr>`)}
+      ${orders.map((o: any) => html`<tr><td>${o.public_code}</td><td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}${o.is_simulation ? ' (simulado)' : ''}</td><td>${money(o.total_cents)}</td><td>${o.invoice_status}</td><td><a href="/comercio/pedidos/${o.id}">Ver</a></td></tr>`)}
       </tbody></table></div>
       <h2>Consultas y reclamos derivados por CanCat</h2>
       ${tickets.length ? html`<ul>${tickets.map((t: any) => html`<li>${t.code} · ${t.kind} · pedido ${t.public_code ?? '-'} · ${t.status}: ${t.message}</li>`)}</ul>` : html`<p>Sin derivaciones.</p>`}
@@ -102,9 +102,10 @@ export function merchantRoutes(ctx: Ctx): Router {
     const msg = req.query.msg ? [String(req.query.msg)] : undefined;
     res.send(page(`Pedido ${order.public_code}`, html`<p><a href="/comercio/panel">← Panel</a></p>
       <h1>Pedido ${order.public_code}</h1>${errorsBox(msg)}
+      ${order.is_simulation ? html`<div class="notice"><strong>Recorrido de demostración (simulado).</strong> No hubo pago ni venta: no se descontó stock y no corresponde factura. Los pasos de entrega quedan registrados como simulados.</div>` : ''}
       <p>Estado: <strong>${STATUS_LABEL[order.status as keyof typeof STATUS_LABEL]}</strong> · ${order.delivery_estimate ?? ''}</p>
       <ul>${items.map((i: any) => html`<li>${i.quantity} × ${i.name_snapshot} (${i.presentation_snapshot}) · ${money(i.unit_price_cents * i.quantity)}</li>`)}</ul>
-      <p>Envío: ${money(order.shipping_cents)} · Total cobrado al cliente: <strong>${money(order.total_cents)}</strong></p>
+      <p>Envío: ${money(order.shipping_cents)} · ${order.is_simulation ? 'Total de referencia (no cobrado)' : 'Total cobrado al cliente'}: <strong>${money(order.total_cents)}</strong></p>
       ${order.discount_cents ? html`<p class="small">Cupón ${order.coupon_code} (${order.origin}): descuento de ${money(order.discount_cents)} absorbido por ${order.discount_funded_by === 'cancat' ? 'CanCat, que te lo compensa' : order.discount_funded_by}.</p>` : ''}
       <div class="card"><h2>Comprador</h2>${buyer ? html`
         <p>${buyer.full_name}<br>${buyer.email} · ${buyer.phone}<br>DNI/CUIT: ${buyer.document_number ?? 'no informado'}
@@ -120,12 +121,12 @@ export function merchantRoutes(ctx: Ctx): Router {
           <button name="action" value="entregado">Marcar entregado</button>
           <button class="secondary" name="action" value="cancelar">No puedo cumplir (cancelar)</button>
         </form></div>
-      <div class="card"><h2>Factura</h2>
+      ${order.is_simulation ? html`<div class="card"><h2>Factura</h2><p>No corresponde: pedido de demostración, sin venta.</p></div>` : html`<div class="card"><h2>Factura</h2>
         ${invoice?.invoice_number ? html`<p>Informada: ${invoice.invoice_type} ${invoice.invoice_number} (${fmtDate(invoice.informed_at)}). No verificada por CanCat.</p>` : html`<p>Emití la factura desde tu sistema de facturación y luego informala acá.</p>`}
         <form method="post" action="/comercio/pedidos/${order.id}/factura" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
           <div><label for="type">Tipo</label><select id="type" name="type"><option>B</option><option>A</option><option>C</option></select></div>
           <div><label for="number">Número</label><input id="number" name="number" placeholder="00001-00000001"></div>
-          <button>Informar factura</button></form></div>` : ''}`));
+          <button>Informar factura</button></form></div>`}` : ''}`));
   });
 
   r.post('/pedidos/:id/estado', auth, (req, res) => {

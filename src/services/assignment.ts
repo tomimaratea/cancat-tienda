@@ -6,7 +6,7 @@ import { CANCEL_REASON, ORDER_STATUS, PAYMENT_STATUS } from '../domain/states.js
 import { addMinutes, logEvent, money, queueEmailOnce, transition } from './core.js';
 import { ActiveConfig, currentScore, getConfigVersion } from './scores.js';
 
-const OPEN_ASSIGNED = [ORDER_STATUS.ACEPTADO_POR_COMERCIO, ORDER_STATUS.CONFIRMADO, ORDER_STATUS.LISTO_PARA_RETIRO];
+const OPEN_ASSIGNED = [ORDER_STATUS.ACEPTADO_POR_COMERCIO, ORDER_STATUS.CONFIRMADO, ORDER_STATUS.DEMO_COMPLETADA, ORDER_STATUS.LISTO_PARA_RETIRO];
 
 function orderConfig(ctx: Ctx, orderId: string): ActiveConfig {
   const o = get<{ config_version_id: number }>(ctx.db, 'SELECT config_version_id FROM orders WHERE id = ?', orderId);

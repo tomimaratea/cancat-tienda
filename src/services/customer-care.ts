@@ -42,10 +42,11 @@ export async function requestWithdrawal(ctx: Ctx, input: WithdrawalInput) {
     let reference: string | null = null;
     let deadline: string | null = null;
     let within: 'si' | 'no' | 'indeterminado' = 'indeterminado';
-    if (order?.confirmed_at) {
+    const closedAt: string | null = order?.confirmed_at ?? order?.demo_completed_at ?? null;
+    if (order && closedAt) {
       // Plazo: desde la celebración del contrato o la entrega, lo último que ocurra.
-      reference = order.delivered_at && order.delivered_at > order.confirmed_at ? order.delivered_at : order.confirmed_at;
-      if (order.delivered_at || [ORDER_STATUS.CONFIRMADO, ORDER_STATUS.ENVIADO, ORDER_STATUS.LISTO_PARA_RETIRO].includes(order.status)) {
+      reference = order.delivered_at && order.delivered_at > closedAt ? order.delivered_at : closedAt;
+      if (order.delivered_at || [ORDER_STATUS.CONFIRMADO, ORDER_STATUS.DEMO_COMPLETADA, ORDER_STATUS.ENVIADO, ORDER_STATUS.LISTO_PARA_RETIRO].includes(order.status)) {
         deadline = new Date(Date.parse(reference!) + STORE_CONFIG.withdrawalDays * 86400_000).toISOString();
         // Si todavía no se entregó, el plazo no empezó a correr desde la entrega: está en término.
         within = !order.delivered_at || now.toISOString() <= deadline ? 'si' : 'no';

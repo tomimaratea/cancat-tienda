@@ -73,12 +73,13 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
         </div><p class="small muted">Adelantar el reloj vence ofertas sin respuesta (pasa al siguiente comercio), reservas sin pago y mueve los envíos simulados.</p></div>` : ''}
       <div class="tiles">
         ${tile('Pedidos', String(k.pedidos), `${k.enCurso} en curso`)}
-        ${tile('Ventas confirmadas', String(k.confirmados), money(k.ventasCents))}
+        ${tile('Ventas confirmadas (pago capturado)', String(k.confirmados), money(k.ventasCents))}
+        ${tile('Recorridos demo completados', String(k.demosCompletadas), 'simulados: no son ventas, sin pago ni stock')}
         ${tile('Sin comercio disponible', String(k.sinComercio), `${k.reservaVencida} reservas vencidas sin pago`)}
         ${tile('Asignados al 1.er intento', pct(k.asignadosPrimerIntento), `${num(k.intentosPromedio, 'intentos')} en promedio`)}
         ${tile('Hasta que un comercio acepta', num(k.minutosHastaAceptacion, 'min'), `respuesta media ${num(k.minutosRespuestaComercio, 'min')}`)}
         ${tile('Hasta la confirmación', num(k.minutosHastaConfirmacion, 'min'), 'desde que el cliente inicia')}
-        ${tile('Confirmación a entrega', num(k.horasHastaEntrega, 'h'), `${k.entregados} entregados`)}
+        ${tile('Confirmación a entrega', num(k.horasHastaEntrega, 'h'), `${k.entregados} entregados · ${k.entregasSimuladas} entregas simuladas`)}
         ${tile('Reclamos y consultas', `${k.reclamosAbiertos} abiertos`, `${k.reclamosResueltos} resueltos · ${num(k.horasResolucion, 'h')} promedio`)}
         ${tile('Arrepentimientos', String(k.arrepentimientos))}
         ${tile('Descuentos absorbidos por CanCat', money(k.descuentoCanCatCents), 'cupones de origen')}
@@ -86,13 +87,13 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
 
       <h2>Comercios adheridos</h2>
       <p class="small muted">Puntaje = desempeño operativo (no usa volumen mayorista ni precios). <a href="/admin/prospectos">Ver comercios de referencia no adheridos</a>.</p>
-      <div class="tablewrap"><table><thead><tr><th>Comercio</th><th>Estado</th><th>Envíos</th><th>Puntaje</th><th>Ofertas</th><th>Aceptó</th><th>Rechazos (motivo)</th><th>Sin respuesta</th><th>Resp. media</th><th>Ventas</th><th>Entregas a tiempo</th><th>Reclamos (atribuibles)</th></tr></thead><tbody>
+      <div class="tablewrap"><table><thead><tr><th>Comercio</th><th>Estado</th><th>Envíos</th><th>Puntaje</th><th>Ofertas</th><th>Aceptó</th><th>Rechazos (motivo)</th><th>Sin respuesta</th><th>Resp. media</th><th>Ventas</th><th>Demos</th><th>Entregas a tiempo</th><th>Reclamos (atribuibles)</th></tr></thead><tbody>
       ${d.merchants.map((m) => html`<tr><td><a href="/admin/comercios/${m.id}">${m.trade_name}</a><br><span class="small muted">${m.locality ?? ''} · ${m.distanceToCenterKm.toFixed(1)} km de El Cantón</span></td>
         <td><span class="badge">${m.status}</span></td><td class="small">${m.delivery_mode === 'propia' ? 'Reparto propio' : 'Tercerizado'}</td>
         <td>${m.score ?? '-'}</td><td>${m.offers}</td><td>${m.offers ? `${m.accepted} (${Math.round((m.accepted / m.offers) * 100)} %)` : '0'}</td>
         <td class="small">${m.rejections.length ? m.rejections.map(([c, n]: [string, number]) => html`${reasonLabel(c)}: ${n}<br>`) : '-'}</td>
         <td>${m.noResponse}</td><td>${m.avgResponseMin === null ? '-' : `${m.avgResponseMin.toFixed(1)} min`}</td>
-        <td>${m.sold}</td><td>${m.delivered ? `${m.onTime}/${m.delivered}` : '-'}</td><td>${m.claims} (${m.claimsAttributable})</td></tr>`)}
+        <td>${m.sold}</td><td>${m.demos}</td><td>${m.delivered ? `${m.onTime}/${m.delivered}` : '-'}</td><td>${m.claims} (${m.claimsAttributable})</td></tr>`)}
       </tbody></table></div>
 
       <div class="grid-wide">
@@ -100,15 +101,15 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
           ${d.reasons.length ? d.reasons.map((r) => html`<div class="bar-row" title="${r.label}: ${r.n}"><span class="bar-label">${r.label}</span><span class="bar-track"><span class="bar" style="width:${Math.round((r.n / maxReason) * 100)}%"></span></span><span class="bar-value">${r.n}</span></div>`) : html`<p class="muted">Todavía no hay rechazos.</p>`}
         </div>
         <div class="card"><h2>Origen de las compras (cupones)</h2>
-          <div class="tablewrap"><table><thead><tr><th>Origen</th><th>Cupón</th><th>Pedidos</th><th>Confirmados</th><th>Ventas</th><th>Descuento CanCat</th></tr></thead><tbody>
-          ${d.origins.map((o) => html`<tr><td>${o.origin}</td><td>${o.coupon_code ?? '-'}</td><td>${o.pedidos}</td><td>${o.confirmados}</td><td>${money(o.ventas_cents)}</td><td>${money(o.descuento_cancat_cents)}</td></tr>`)}
+          <div class="tablewrap"><table><thead><tr><th>Origen</th><th>Cupón</th><th>Pedidos</th><th>Confirmados</th><th>Demos</th><th>Ventas</th><th>Descuento CanCat</th></tr></thead><tbody>
+          ${d.origins.map((o) => html`<tr><td>${o.origin}</td><td>${o.coupon_code ?? '-'}</td><td>${o.pedidos}</td><td>${o.confirmados}</td><td>${o.demos}</td><td>${money(o.ventas_cents)}</td><td>${money(o.descuento_cancat_cents)}</td></tr>`)}
           </tbody></table></div></div>
       </div>
 
       <h2>Últimos pedidos y orden de asignación</h2>
       <div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Creado</th><th>Estado</th><th>Origen</th><th>Recorrido de asignación</th></tr></thead><tbody>
       ${d.recent.map((o) => html`<tr><td><a href="/admin/pedidos/${o.id}">${o.public_code}</a><br><span class="small muted">CP ${o.postal_code} · ${o.delivery_method}</span></td><td class="small">${fmtDate(o.created_at)}</td>
-        <td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}${o.cancel_reason ? html`<br><span class="small muted">${o.cancel_reason}</span>` : ''}</td><td>${o.origin ?? '-'}</td>
+        <td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}${o.is_simulation ? html` <span class="badge">simulado</span>` : ''}${o.cancel_reason ? html`<br><span class="small muted">${o.cancel_reason}</span>` : ''}</td><td>${o.origin ?? '-'}</td>
         <td class="small">${o.chain.length ? o.chain.map((c: any) => html`<div>${c.n}. ${c.merchant}: <strong class="${c.outcome === 'aceptado' ? 'ok' : c.outcome === 'pendiente' ? '' : 'warn'}">${c.outcome === 'aceptado' ? 'aceptó' : c.outcome === 'pendiente' ? 'esperando respuesta' : c.reason}</strong>${c.minutes === null ? '' : ` · ${c.minutes.toFixed(0)} min`}</div>`) : html`<span class="muted">ningún comercio elegible</span>`}</td></tr>`)}
       </tbody></table></div>
 
@@ -122,7 +123,7 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
   r.post('/demo/generar', async (_req, res) => {
     try {
       const s = await simulateScenario(ctx, 30, 14, Math.floor(Math.random() * 1e9));
-      res.redirect(303, `/admin?msg=${encodeURIComponent(`Simulados ${s.pedidos} pedidos: ${s.confirmados} confirmados, ${s.sinComercio} sin comercio, ${s.reclamos} consultas/reclamos.`)}`);
+      res.redirect(303, `/admin?msg=${encodeURIComponent(`Simulados ${s.pedidos} pedidos: ${s.demosCompletadas} recorridos demo completados (sin venta real), ${s.sinComercio} sin comercio, ${s.reclamos} consultas/reclamos.`)}`);
     } catch (e) {
       if (e instanceof SimulationError) return res.redirect(303, `/admin?msg=${encodeURIComponent(e.message)}`);
       throw e;

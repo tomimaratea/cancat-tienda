@@ -9,7 +9,7 @@ import { all, get } from '../db/index.js';
 import { ORDER_STATUS } from '../domain/states.js';
 import { processTimeouts, respondToOffer } from './assignment.js';
 import { createTicket, requestWithdrawal, resolveTicket } from './customer-care.js';
-import { createOrderFromCart, ensureCart, merchantReportInvoice, merchantUpdateFulfillment, payAndConfirm, setCartItem } from './orders.js';
+import { createOrderFromCart, ensureCart, merchantUpdateFulfillment, payAndConfirm, setCartItem } from './orders.js';
 
 export function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -89,7 +89,7 @@ export async function simulateScenario(ctx: Ctx, n = 30, days = 14, seed = 42) {
   const startOffset = clock.offsetMs;
   clock.offsetMs = startOffset - days * 86400_000;
   const step = (days * 24 * 60) / n;
-  const summary = { pedidos: 0, confirmados: 0, sinComercio: 0, reclamos: 0, arrepentimientos: 0 };
+  const summary = { pedidos: 0, demosCompletadas: 0, sinComercio: 0, reclamos: 0, arrepentimientos: 0 };
 
   // Acciones futuras (entregas, reclamos, arrepentimientos) en orden temporal.
   type Job = { at: number; run: () => Promise<void> | void };
@@ -132,11 +132,10 @@ export async function simulateScenario(ctx: Ctx, n = 30, days = 14, seed = 42) {
     }
     o = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ?', id)!;
     if (o.status === ORDER_STATUS.CANCELADO && o.cancel_reason === 'sin_comercio_disponible') summary.sinComercio++;
-    if (o.status !== ORDER_STATUS.CONFIRMADO) continue;
+    if (o.status !== ORDER_STATUS.DEMO_COMPLETADA) continue;
 
-    summary.confirmados++;
+    summary.demosCompletadas++;
     const m = o.assigned_merchant_id;
-    if (rnd() < 0.8) later(30 + rnd() * 600, () => merchantReportInvoice(ctx, m, id, 'B', `00003-${String(10000 + i).padStart(8, '0')}`));
     let doneAt: number;
     if (o.delivery_method === 'envio') {
       const t1 = 60 + rnd() * 600;

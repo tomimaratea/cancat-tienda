@@ -9,6 +9,8 @@ export const ORDER_STATUS = {
   BUSCANDO_COMERCIO: 'buscando_comercio',
   ACEPTADO_POR_COMERCIO: 'aceptado_por_comercio',
   CONFIRMADO: 'confirmado',
+  /** Solo demo: recorrido completado sin procesador de pagos. NO es una compra confirmada. */
+  DEMO_COMPLETADA: 'demo_completada',
   ENVIADO: 'enviado',
   LISTO_PARA_RETIRO: 'listo_para_retiro',
   ENTREGADO: 'entregado',
@@ -24,8 +26,10 @@ export const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   [S.RECIBIDO]: [S.BUSCANDO_COMERCIO, S.CANCELADO],
   [S.BUSCANDO_COMERCIO]: [S.ACEPTADO_POR_COMERCIO, S.CANCELADO],
   // El comercio aceptó y reservó stock; falta que el cliente revise y pague.
-  [S.ACEPTADO_POR_COMERCIO]: [S.CONFIRMADO, S.CANCELADO],
+  [S.ACEPTADO_POR_COMERCIO]: [S.CONFIRMADO, S.DEMO_COMPLETADA, S.CANCELADO],
   [S.CONFIRMADO]: [S.ENVIADO, S.LISTO_PARA_RETIRO, S.CANCELADO, S.ARREPENTIMIENTO_SOLICITADO],
+  // En la demo el recorrido sigue (envío, retiro, entrega) con el pedido marcado is_simulation = 1.
+  [S.DEMO_COMPLETADA]: [S.ENVIADO, S.LISTO_PARA_RETIRO, S.CANCELADO, S.ARREPENTIMIENTO_SOLICITADO],
   [S.ENVIADO]: [S.ENTREGADO, S.ARREPENTIMIENTO_SOLICITADO],
   [S.LISTO_PARA_RETIRO]: [S.ENTREGADO, S.CANCELADO, S.ARREPENTIMIENTO_SOLICITADO],
   [S.ENTREGADO]: [S.ARREPENTIMIENTO_SOLICITADO],
@@ -42,6 +46,7 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   [S.BUSCANDO_COMERCIO]: 'Confirmando disponibilidad',
   [S.ACEPTADO_POR_COMERCIO]: 'Listo para confirmar compra',
   [S.CONFIRMADO]: 'Confirmado',
+  [S.DEMO_COMPLETADA]: 'Demo completada (no es una compra)',
   [S.ENVIADO]: 'Enviado',
   [S.LISTO_PARA_RETIRO]: 'Listo para retirar',
   [S.ENTREGADO]: 'Entregado',

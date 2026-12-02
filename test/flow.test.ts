@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { setup, placeOrder, pendingAttempt, order, get, run } from './helpers.js';
 import { respondToOffer, processTimeouts } from '../src/services/assignment.js';
-import { payAndConfirm, pendingOffersForMerchant, merchantOrderView, customerOrderView } from '../src/services/orders.js';
+import { payAndConfirm, pendingOffersForMerchant, merchantOrderView, customerOrderView, merchantReportInvoice, merchantUpdateFulfillment } from '../src/services/orders.js';
+import { transition } from '../src/services/core.js';
 import { PendingPaymentGateway, DemoPaymentGateway, paymentGatewayFromEnv } from '../src/integrations/payments.js';
 import { all } from '../src/db/index.js';
 
@@ -144,24 +145,67 @@ describe('privacidad', () => {
     expect(merchantOrderView(ctx, other, id)).toBeUndefined();
   });
 
-  it('modo demo: no simula autorización ni captura; registra simulacion_demo y lo dice en el correo', async () => {
+  it('modo demo: termina en demo_completada, sin pago, sin consumir stock, sin factura y sin decir "compra confirmada"', async () => {
     const ctx = setup({ payments: new DemoPaymentGateway() });
     const { id } = await placeOrder(ctx);
     const a = pendingAttempt(ctx, id);
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
+    const stockBefore = all<any>(ctx.db, 'SELECT product_id, quantity FROM merchant_inventory WHERE merchant_id = ? ORDER BY product_id', a.merchant_id);
     const r = await payAndConfirm(ctx, id, true);
     expect(r.ok).toBe(true);
     const o = order(ctx, id);
-    expect(o.status).toBe('confirmado');
+    expect(o.status).toBe('demo_completada');
+    expect(o.is_simulation).toBe(1);
+    expect(o.confirmed_at).toBeNull();
+    expect(o.demo_completed_at).not.toBeNull();
     expect(o.payment_status).toBe('simulacion_demo');
     expect(o.payment_reference).toBeNull();
+    expect(o.invoice_status).toBe('no_corresponde');
+    // No se consume stock: el inventario queda igual y la reserva se libera.
+    expect(all<any>(ctx.db, 'SELECT product_id, quantity FROM merchant_inventory WHERE merchant_id = ? ORDER BY product_id', a.merchant_id)).toEqual(stockBefore);
+    expect(all<any>(ctx.db, "SELECT * FROM stock_reservations WHERE order_id = ? AND status != 'liberada'", id)).toHaveLength(0);
+    expect(all(ctx.db, 'SELECT * FROM invoices WHERE order_id = ?', id)).toHaveLength(0);
+    for (const sh of all<any>(ctx.db, 'SELECT is_simulated FROM shipments WHERE order_id = ?', id)) expect(sh.is_simulated).toBe(1);
     const ops = all<any>(ctx.db, 'SELECT operation FROM payment_operations WHERE order_id = ?', id).map((x) => x.operation);
     expect(ops).toEqual(['simulacion_demo']);
-    const mail = get<any>(ctx.db, 'SELECT body FROM emails WHERE order_id = ?', id);
-    expect(mail.body).toMatch(/no se procesó ningún pago/);
-    expect(mail.body).not.toMatch(/capturado/);
+    const mails = all<any>(ctx.db, 'SELECT kind, subject, body FROM emails WHERE order_id = ?', id);
+    expect(mails.map((m) => m.kind)).toEqual(['demo_completada']);
+    expect(mails[0].subject).toMatch(/no es una compra/);
+    expect(mails[0].body).toMatch(/ESTO NO ES UNA COMPRA/);
+    expect(mails[0].body).not.toMatch(/confirmada|capturado/i);
+    const ev = get<any>(ctx.db, "SELECT data_json AS detail FROM order_events WHERE order_id = ? AND to_status = 'demo_completada'", id);
+    expect(ev.detail).toMatch(/simulado/);
     const g: { capture(r: string, a: number): Promise<unknown> } = new DemoPaymentGateway();
     expect(await g.capture('x', 1)).toMatchObject({ result: 'unsupported' });
+  });
+
+  it('un pedido demo no admite factura y sus pasos siguientes quedan marcados como simulados', async () => {
+    const ctx = setup({ payments: new DemoPaymentGateway() });
+    const { id } = await placeOrder(ctx);
+    const a = pendingAttempt(ctx, id);
+    await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
+    await payAndConfirm(ctx, id, true);
+    expect(() => merchantReportInvoice(ctx, a.merchant_id, id, 'B', '00001-00000001')).toThrow(/demostración/);
+    const o = order(ctx, id);
+    merchantUpdateFulfillment(ctx, a.merchant_id, id, o.delivery_method === 'envio' ? 'enviado' : 'listo_para_retiro');
+    merchantUpdateFulfillment(ctx, a.merchant_id, id, 'entregado');
+    const evs = all<any>(ctx.db, "SELECT data_json AS detail FROM order_events WHERE order_id = ? AND to_status IN ('enviado','listo_para_retiro','entregado')", id);
+    expect(evs.length).toBe(2);
+    for (const e of evs) expect(e.detail).toMatch(/simulado/);
+  });
+
+  it('las transiciones impiden confirmar sin pago capturado o completar una demo fuera del modo demo', async () => {
+    const ctx = setup({ payments: new PendingPaymentGateway() });
+    const { id } = await placeOrder(ctx);
+    const a = pendingAttempt(ctx, id);
+    await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
+    expect(() => transition(ctx, id, 'confirmado', 'test')).toThrow();
+    expect(() => transition(ctx, id, 'demo_completada', 'test')).toThrow();
+    run(ctx.db, "UPDATE orders SET payment_status = 'simulacion_demo' WHERE id = ?", id);
+    expect(() => transition(ctx, id, 'confirmado', 'test')).toThrow();
+    (ctx as any).demoMode = false;
+    expect(() => transition(ctx, id, 'demo_completada', 'test')).toThrow();
+    expect(order(ctx, id).status).toBe('aceptado_por_comercio');
   });
 
   it('el modo demo de pagos solo se habilita con DEMO_MODE', () => {

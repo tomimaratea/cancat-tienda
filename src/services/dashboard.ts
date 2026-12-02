@@ -22,7 +22,9 @@ export function dashboard(ctx: Ctx) {
   for (const a of attempts) byOrder.set(a.order_id, [...(byOrder.get(a.order_id) ?? []), a]);
 
   const confirmedLike = ['confirmado', 'enviado', 'listo_para_retiro', 'entregado', 'arrepentimiento_solicitado'];
-  const confirmed = orders.filter((o) => confirmedLike.includes(o.status));
+  // Ventas reales: confirmadas con pago capturado. Los recorridos de la demo (is_simulation = 1) se cuentan aparte y nunca como ventas.
+  const confirmed = orders.filter((o) => !o.is_simulation && confirmedLike.includes(o.status));
+  const demoCompleted = orders.filter((o) => o.is_simulation && o.demo_completed_at);
   const noMerchant = orders.filter((o) => o.cancel_reason === 'sin_comercio_disponible');
   const assigned = orders.filter((o) => (byOrder.get(o.id) ?? []).some((a) => a.outcome === 'aceptado'));
   const firstTry = assigned.filter((o) => (byOrder.get(o.id) ?? []).find((a) => a.attempt_number === 1)?.outcome === 'aceptado');
@@ -46,7 +48,8 @@ export function dashboard(ctx: Ctx) {
     const rej = new Map<string, number>();
     for (const a of mine) if (a.reason_code) rej.set(a.reason_code, (rej.get(a.reason_code) ?? 0) + 1);
     const snap = get<any>(db, 'SELECT score, computed_at FROM merchant_score_snapshots WHERE merchant_id = ? ORDER BY id DESC LIMIT 1', m.id);
-    const sold = orders.filter((o) => o.assigned_merchant_id === m.id && confirmedLike.includes(o.status));
+    const sold = orders.filter((o) => o.assigned_merchant_id === m.id && !o.is_simulation && confirmedLike.includes(o.status));
+    const demos = orders.filter((o) => o.assigned_merchant_id === m.id && o.is_simulation && o.demo_completed_at);
     const onTime = sold.filter((o) => o.delivered_at && (!o.delivery_due_at || o.delivered_at <= o.delivery_due_at)).length;
     const claims = tickets.filter((t) => t.derived_merchant_id === m.id && t.kind === 'reclamo');
     return {
@@ -59,6 +62,7 @@ export function dashboard(ctx: Ctx) {
       rejections: [...rej.entries()].filter(([c]) => c !== 'sin_respuesta').sort((a, b) => b[1] - a[1]),
       avgResponseMin: avg(resp.map((a) => minutesBetween(a.offered_at, a.responded_at))),
       sold: sold.length,
+      demos: demos.length,
       delivered: sold.filter((o) => o.delivered_at).length,
       onTime,
       claims: claims.length,
@@ -70,9 +74,10 @@ export function dashboard(ctx: Ctx) {
   const origins = all<any>(
     db,
     `SELECT COALESCE(origin,'directo') origin, coupon_code, COUNT(*) pedidos,
-            SUM(CASE WHEN status IN (${confirmedLike.map(() => '?').join(',')}) THEN 1 ELSE 0 END) confirmados,
-            SUM(CASE WHEN status IN (${confirmedLike.map(() => '?').join(',')}) THEN total_cents ELSE 0 END) ventas_cents,
-            SUM(CASE WHEN status IN (${confirmedLike.map(() => '?').join(',')}) AND discount_funded_by = 'cancat' THEN discount_cents ELSE 0 END) descuento_cancat_cents
+            SUM(CASE WHEN is_simulation = 1 AND demo_completed_at IS NOT NULL THEN 1 ELSE 0 END) demos,
+            SUM(CASE WHEN status IN (${confirmedLike.map(() => '?').join(',')}) AND is_simulation = 0 THEN 1 ELSE 0 END) confirmados,
+            SUM(CASE WHEN status IN (${confirmedLike.map(() => '?').join(',')}) AND is_simulation = 0 THEN total_cents ELSE 0 END) ventas_cents,
+            SUM(CASE WHEN status IN (${confirmedLike.map(() => '?').join(',')}) AND is_simulation = 0 AND discount_funded_by = 'cancat' THEN discount_cents ELSE 0 END) descuento_cancat_cents
        FROM orders GROUP BY 1, 2 ORDER BY pedidos DESC`,
     ...confirmedLike, ...confirmedLike, ...confirmedLike,
   );
@@ -99,6 +104,7 @@ export function dashboard(ctx: Ctx) {
       pedidos: orders.length,
       enCurso: orders.filter((o) => ['buscando_comercio', 'aceptado_por_comercio'].includes(o.status)).length,
       confirmados: confirmed.length,
+      demosCompletadas: demoCompleted.length,
       sinComercio: noMerchant.length,
       reservaVencida: orders.filter((o) => o.cancel_reason === 'reserva_vencida_sin_pago').length,
       asignadosPrimerIntento: assigned.length ? firstTry.length / assigned.length : null,
@@ -107,7 +113,8 @@ export function dashboard(ctx: Ctx) {
       minutosRespuestaComercio: avg(responded.map((a) => minutesBetween(a.offered_at, a.responded_at))),
       minutosHastaConfirmacion: avg(timeToConfirm),
       horasHastaEntrega: avg(delivered.map((o) => minutesBetween(o.confirmed_at, o.delivered_at) / 60)),
-      entregados: orders.filter((o) => o.delivered_at).length,
+      entregados: orders.filter((o) => o.delivered_at && !o.is_simulation).length,
+      entregasSimuladas: orders.filter((o) => o.delivered_at && o.is_simulation).length,
       reclamosAbiertos: tickets.filter((t) => !t.resolved_at).length,
       reclamosResueltos: resolved.length,
       horasResolucion: avg(resolved.map((t) => minutesBetween(t.created_at, t.resolved_at) / 60)),

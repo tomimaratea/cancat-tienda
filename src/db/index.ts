@@ -19,6 +19,9 @@ export function migrate(db: DB): DB {
   // Columnas agregadas después de la primera versión (bases ya creadas).
   const cols = new Set((db.prepare('PRAGMA table_info(products)').all() as { name: string }[]).map((c) => c.name));
   for (const c of ['category', 'image_url', 'source_url']) if (!cols.has(c)) db.exec(`ALTER TABLE products ADD COLUMN ${c} TEXT`);
+  const ocols = new Set((db.prepare('PRAGMA table_info(orders)').all() as { name: string }[]).map((c) => c.name));
+  if (!ocols.has('is_simulation')) db.exec('ALTER TABLE orders ADD COLUMN is_simulation INTEGER NOT NULL DEFAULT 0');
+  if (!ocols.has('demo_completed_at')) db.exec('ALTER TABLE orders ADD COLUMN demo_completed_at TEXT');
   const hasConfig = db.prepare('SELECT COUNT(*) AS n FROM config_versions').get() as { n: number };
   if (hasConfig.n === 0) {
     db.prepare(

@@ -222,8 +222,8 @@ export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: bo
       return { ok: false as const, reason: 'rechazado', message: 'El pago no se completó (simulación de demo). Podés intentar nuevamente.' };
     }
     run(ctx.db, 'UPDATE orders SET payment_provider = ?, updated_at = ? WHERE id = ?', gw.name, ctx.clock.now().toISOString(), orderId);
-    await finalizeConfirmedOrder(ctx, order, PAYMENT_STATUS.SIMULACION_DEMO);
-    return { ok: true as const };
+    await completeDemoOrder(ctx, order);
+    return { ok: true as const, demo: true as const };
   }
   if (gw.mode !== 'processor') {
     record('autorizar', 'unsupported', null, gw.customerNotice);
@@ -275,19 +275,23 @@ export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: bo
     return { ok: false as const, reason: 'captura_fallida', message: 'No pudimos completar el pago. No se confirmó la compra.' };
   }
 
-  await finalizeConfirmedOrder(ctx, order, PAYMENT_STATUS.CAPTURADO);
+  await finalizeConfirmedOrder(ctx, order);
   return { ok: true as const };
 }
 
-/** Confirma la venta. Solo se llama con captura confirmada por el procesador o, en la demo, con la simulación. */
-async function finalizeConfirmedOrder(ctx: Ctx, order: any, paymentStatus: string) {
+function deliveryDue(ctx: Ctx, order: any, m: any) {
+  const dueDays = order.delivery_method === 'envio' ? m.delivery_days_max + 2 /* margen por días hábiles */ : 0;
+  return new Date(ctx.clock.now().getTime() + (dueDays * 24 + (order.delivery_method === 'retiro' ? m.pickup_ready_hours : 0)) * 3600_000).toISOString();
+}
+
+/** Confirma la venta. Solo se llama con la captura confirmada por el procesador. */
+async function finalizeConfirmedOrder(ctx: Ctx, order: any) {
   const orderId: string = order.id;
   const nowIso = ctx.clock.now().toISOString();
   const m = get<any>(ctx.db, 'SELECT * FROM merchants WHERE id = ?', order.assigned_merchant_id)!;
-  const dueDays = order.delivery_method === 'envio' ? m.delivery_days_max + 2 /* margen por días hábiles */ : 0;
-  const due = new Date(ctx.clock.now().getTime() + (dueDays * 24 + (order.delivery_method === 'retiro' ? m.pickup_ready_hours : 0)) * 3600_000).toISOString();
+  const due = deliveryDue(ctx, order, m);
   tx(ctx.db, () => {
-    run(ctx.db, 'UPDATE orders SET payment_status = ? WHERE id = ?', paymentStatus, orderId);
+    run(ctx.db, 'UPDATE orders SET payment_status = ? WHERE id = ?', PAYMENT_STATUS.CAPTURADO, orderId);
     // Consumir reservas: descuenta del inventario declarado del comercio.
     for (const r of all<any>(ctx.db, "SELECT * FROM stock_reservations WHERE order_id = ? AND status = 'activa'", orderId)) {
       run(ctx.db, 'UPDATE merchant_inventory SET quantity = MAX(quantity - ?, 0) WHERE merchant_id = ? AND product_id = ?', r.quantity, r.merchant_id, r.product_id);
@@ -316,6 +320,68 @@ async function finalizeConfirmedOrder(ctx: Ctx, order: any, paymentStatus: strin
   await sendConfirmationEmail(ctx, orderId);
 }
 
+/**
+ * Cierre del recorrido en la DEMO (sin procesador de pagos). No es una venta:
+ *  - estado demo_completada (nunca "confirmado") e is_simulation = 1;
+ *  - no se cobra, no se descuenta stock (la reserva se libera, no se consume);
+ *  - no se habilita factura (no_corresponde);
+ *  - el envío, si lo hay, queda marcado como simulado;
+ *  - un único correo "demo completada" que lo dice explícitamente.
+ */
+async function completeDemoOrder(ctx: Ctx, order: any) {
+  const orderId: string = order.id;
+  const nowIso = ctx.clock.now().toISOString();
+  const m = get<any>(ctx.db, 'SELECT * FROM merchants WHERE id = ?', order.assigned_merchant_id)!;
+  tx(ctx.db, () => {
+    run(ctx.db, 'UPDATE orders SET payment_status = ?, is_simulation = 1 WHERE id = ?', PAYMENT_STATUS.SIMULACION_DEMO, orderId);
+    run(ctx.db, "UPDATE stock_reservations SET status = 'liberada' WHERE order_id = ? AND status = 'activa'", orderId);
+    if (order.delivery_method === 'envio' && m.delivery_mode === 'tercerizada') {
+      const sh = ctx.logistics.createShipment({ orderId, costCents: order.shipping_cents });
+      run(
+        ctx.db,
+        'INSERT INTO shipments (order_id, provider, tracking_code, status, cost_cents, is_simulated, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)',
+        orderId, ctx.logistics.name, sh.result === 'ok' ? sh.trackingCode : null, sh.result === 'ok' ? 'creado' : 'pendiente_operador',
+        order.shipping_cents, nowIso, nowIso,
+      );
+    }
+    transition(ctx, orderId, ORDER_STATUS.DEMO_COMPLETADA, 'cliente', {
+      demo_completed_at: nowIso,
+      delivery_due_at: deliveryDue(ctx, order, m),
+      invoice_status: INVOICE_STATUS.NO_CORRESPONDE,
+    }, { simulado: true, efectos: 'sin pago, sin consumo de stock, sin factura' });
+  });
+  const mail = demoCompletedEmailBody(ctx, orderId);
+  await queueEmailOnce(ctx, { orderId }, 'demo_completada', mail.to, mail.subject, mail.body);
+}
+
+export function demoCompletedEmailBody(ctx: Ctx, orderId: string) {
+  const { order, items, buyer, seller } = customerOrderView(ctx, orderId);
+  const lines = items.map((i) => `- ${i.quantity} x ${i.name_snapshot} (${i.presentation_snapshot}): ${money(i.unit_price_cents * i.quantity)}`);
+  return {
+    to: buyer.email,
+    subject: `CanCat [DEMO]: recorrido completado ${order.public_code} (no es una compra)`,
+    body: `Hola ${buyer.full_name}:
+
+[DEMO] Completaste el recorrido de compra de la demostración. ESTO NO ES UNA COMPRA:
+- no se procesó ningún pago (no hay procesador de pagos conectado);
+- no se descontó stock del comercio;
+- no corresponde factura;
+- el comercio es ficticio y el envío o retiro, si sigue, es simulado.
+
+Así se vería el pedido:
+Pedido: ${order.public_code}
+${lines.join('\n')}
+Subtotal: ${money(order.subtotal_cents)}
+${order.discount_cents ? `Descuento cupón ${order.coupon_code}: -${money(order.discount_cents)}\n` : ''}Envío: ${money(order.shipping_cents)}
+Total: ${money(order.total_cents)}
+
+Vendedor (ficticio): ${seller.legal_name} ("${seller.trade_name}")
+Entrega (simulada): ${order.delivery_estimate}
+
+CanCat`,
+  };
+}
+
 export function confirmationEmailBody(ctx: Ctx, orderId: string) {
   const { order, items, buyer, seller } = customerOrderView(ctx, orderId);
   const lines = items.map((i) => `- ${i.quantity} x ${i.name_snapshot} (${i.presentation_snapshot}): ${money(i.unit_price_cents * i.quantity)}`);
@@ -332,7 +398,7 @@ ${lines.join('\n')}
 Subtotal: ${money(order.subtotal_cents)}
 ${order.discount_cents ? `Descuento cupón ${order.coupon_code}: -${money(order.discount_cents)}\n` : ''}Envío: ${money(order.shipping_cents)}
 Total: ${money(order.total_cents)}
-Pago: ${order.payment_status === PAYMENT_STATUS.SIMULACION_DEMO ? 'DEMO, no se procesó ningún pago (no hay procesador conectado)' : `capturado por ${order.payment_provider}, referencia ${order.payment_reference}`}
+Pago: acreditado por ${order.payment_provider}, referencia ${order.payment_reference}
 
 Vendedor: ${seller.legal_name} ("${seller.trade_name}")
 CUIT ${seller.cuit} - ${seller.iva_condition}
@@ -374,7 +440,7 @@ export function cancelBeforePayment(ctx: Ctx, orderId: string) {
 
 // ---------- Portal del comercio ----------
 
-const BUYER_VISIBLE_STATUSES = [ORDER_STATUS.CONFIRMADO, ORDER_STATUS.ENVIADO, ORDER_STATUS.LISTO_PARA_RETIRO, ORDER_STATUS.ENTREGADO, ORDER_STATUS.ARREPENTIMIENTO_SOLICITADO];
+const BUYER_VISIBLE_STATUSES = [ORDER_STATUS.CONFIRMADO, ORDER_STATUS.DEMO_COMPLETADA, ORDER_STATUS.ENVIADO, ORDER_STATUS.LISTO_PARA_RETIRO, ORDER_STATUS.ENTREGADO, ORDER_STATUS.ARREPENTIMIENTO_SOLICITADO];
 
 /**
  * Lo que ve un comercio CANDIDATO: productos, cantidades, zona y modalidad. Sin datos personales.
@@ -424,7 +490,7 @@ export function merchantOrderView(ctx: Ctx, merchantId: string, orderId: string)
       run(
         ctx.db,
         'INSERT INTO buyer_data_disclosures (order_id, merchant_id, fields, purpose, disclosed_at) VALUES (?, ?, ?, ?, ?)',
-        orderId, merchantId, fields, 'venta, facturación y entrega del pedido', ctx.clock.now().toISOString(),
+        orderId, merchantId, fields, order.is_simulation ? 'demo (simulado): recorrido sin venta real' : 'venta, facturación y entrega del pedido', ctx.clock.now().toISOString(),
       );
       run(ctx.db, 'UPDATE orders SET buyer_shared_at = ? WHERE id = ?', ctx.clock.now().toISOString(), orderId);
     }
@@ -436,7 +502,7 @@ export function merchantOrderView(ctx: Ctx, merchantId: string, orderId: string)
 export function merchantOrders(ctx: Ctx, merchantId: string) {
   return all<any>(
     ctx.db,
-    `SELECT id, public_code, status, delivery_method, total_cents, invoice_status, confirmed_at, updated_at
+    `SELECT id, public_code, status, delivery_method, total_cents, invoice_status, confirmed_at, is_simulation, updated_at
        FROM orders WHERE assigned_merchant_id = ? ORDER BY created_at DESC LIMIT 100`,
     merchantId,
   );
@@ -453,9 +519,11 @@ export function merchantUpdateFulfillment(
     const o = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ? AND assigned_merchant_id = ?', orderId, merchantId);
     if (!o) throw new PaymentFlowError('Pedido inexistente');
     const actor = `comercio:${merchantId}`;
+    // En un recorrido de demo, cada paso posterior queda registrado como simulado.
+    const sim = o.is_simulation ? { simulado: true } : {};
     if (action === 'enviado') {
       if (o.delivery_method !== 'envio') throw new PaymentFlowError('El pedido es para retiro.');
-      transition(ctx, orderId, ORDER_STATUS.ENVIADO, actor, {}, { nota: note ?? null });
+      transition(ctx, orderId, ORDER_STATUS.ENVIADO, actor, {}, { nota: note ?? null, ...sim });
       const sh = get<any>(ctx.db, 'SELECT * FROM shipments WHERE order_id = ?', orderId);
       if (sh && sh.status === 'creado') {
         const now = ctx.clock.now().toISOString();
@@ -464,16 +532,16 @@ export function merchantUpdateFulfillment(
       }
     } else if (action === 'listo_para_retiro') {
       if (o.delivery_method !== 'retiro') throw new PaymentFlowError('El pedido es con envío.');
-      transition(ctx, orderId, ORDER_STATUS.LISTO_PARA_RETIRO, actor, {}, { nota: note ?? null });
+      transition(ctx, orderId, ORDER_STATUS.LISTO_PARA_RETIRO, actor, {}, { nota: note ?? null, ...sim });
     } else if (action === 'entregado') {
-      transition(ctx, orderId, ORDER_STATUS.ENTREGADO, actor, { delivered_at: ctx.clock.now().toISOString() }, { nota: note ?? null });
+      transition(ctx, orderId, ORDER_STATUS.ENTREGADO, actor, { delivered_at: ctx.clock.now().toISOString() }, { nota: note ?? null, ...sim });
     } else {
       // Cancelación por el comercio después de confirmada: incumplimiento atribuible y
       // devolución a gestionar. No se simula ningún reintegro.
       transition(ctx, orderId, ORDER_STATUS.CANCELADO, actor, {
         cancel_reason: CANCEL_REASON.COMERCIO_CANCELO,
         payment_status: o.payment_status === PAYMENT_STATUS.CAPTURADO ? PAYMENT_STATUS.DEVOLUCION_PENDIENTE : o.payment_status,
-      }, { nota: note ?? null });
+      }, { nota: note ?? null, ...sim });
       logEvent(ctx, orderId, 'incidente_atribuible', actor, { merchant_id: merchantId, tipo: 'cancelacion', nota: note ?? null });
     }
   });
@@ -482,6 +550,7 @@ export function merchantUpdateFulfillment(
 export function merchantReportInvoice(ctx: Ctx, merchantId: string, orderId: string, type: string, number: string) {
   const o = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ? AND assigned_merchant_id = ?', orderId, merchantId);
   if (!o) throw new PaymentFlowError('Pedido inexistente');
+  if (o.is_simulation) throw new PaymentFlowError('Pedido de demostración: no corresponde factura.');
   if (!/^[A-Z]$/.test(type) || !/^\d{4,5}-\d{8}$/.test(number)) {
     throw new PaymentFlowError('Tipo (A/B/C) y número (PPPPP-NNNNNNNN) inválidos.');
   }

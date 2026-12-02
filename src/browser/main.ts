@@ -16,7 +16,7 @@ import { processTimeouts } from '../services/assignment.js';
 import { createApp } from '../web/app.js';
 import { CSS } from '../web/html.js';
 
-const STORE_KEY = 'cancat-demo-v2'; // v2: catálogo CanCat real
+const STORE_KEY = 'cancat-demo-v3'; // v3: cierre de demo como "demo completada"
 let ctx: Ctx & { clock: DemoClock };
 let app: RouterImpl;
 

@@ -20,7 +20,7 @@ DEMO_MODE=true PAYMENT_PROVIDER=demo ADMIN_TOKEN=elegí-uno npm start
 # http://localhost:3000            tienda
 # http://localhost:3000/comercio   portal de comercios (demo, sin contraseña)
 # http://localhost:3000/admin      administración (pide ADMIN_TOKEN)
-npm test                           # 40 tests
+npm test                           # 43 tests
 npm run build:demo                 # demo navegable en dist/demo/index.html
 npm run typecheck
 ```
@@ -28,7 +28,7 @@ npm run typecheck
 | Variable | Valores | Efecto |
 | --- | --- | --- |
 | `DEMO_MODE` | `true` / otro | Carga comercios ficticios, habilita el portal de comercios sin login y el aviso de demo |
-| `PAYMENT_PROVIDER` | `pendiente` (por defecto) / `demo` | `pendiente` no cobra y no confirma ventas. `demo` (solo con `DEMO_MODE=true`) no autoriza ni captura nada: registra el paso como `simulacion_demo` para poder recorrer la demo |
+| `PAYMENT_PROVIDER` | `pendiente` (por defecto) / `demo` | `pendiente` no cobra y no confirma ventas. `demo` (solo con `DEMO_MODE=true`) no autoriza ni captura nada: registra el paso como `simulacion_demo` y cierra el recorrido como `demo_completada` (no es una compra: sin stock consumido ni factura) |
 | `ADMIN_TOKEN` | texto | Sin valor, `/admin` queda deshabilitado |
 | `DB_PATH` | ruta | Archivo SQLite (por defecto `./data/cancat.sqlite`) |
 | `LOGISTICS_PROVIDER` | `pendiente` (por defecto) / `simulada` | Operador logístico para comercios con envío tercerizado |
@@ -98,8 +98,12 @@ src/
 5. **Confirmar y pagar**: con un procesador real se autoriza y captura el pago. **Solo si el
    procesador lo confirma**, el pedido pasa a `confirmado`. Hoy no hay procesador: con
    `pendiente` el pedido queda en `aceptado_por_comercio` con pago `integracion_pendiente` y no
-   se confirma; en la demo el paso queda como `simulacion_demo`, sin autorización ni captura. Al confirmar se descuenta el stock, se habilita la factura y se envía **un
-   único correo** de confirmación (garantizado por `UNIQUE(order_id, kind)`).
+   se confirma. Al confirmar (solo con captura real) se descuenta el stock, se habilita la
+   factura y se envía **un único correo** de confirmación (garantizado por `UNIQUE(order_id, kind)`).
+   **En la demo** el pedido nunca se confirma: termina en `demo_completada` ("esto no es una
+   compra"), con pago `simulacion_demo`, sin descontar stock (la reserva se libera), sin factura
+   y con un único correo "[DEMO] ... no es una compra". El envío y los pasos siguientes quedan
+   marcados como simulados.
 6. **Seguimiento**: `enviado` o `listo_para_retiro`, y luego `entregado`. La factura la informa el comercio.
 
 Si ningún comercio puede tomar el pedido, se cancela con `sin_comercio_disponible`, sin cobro y
@@ -144,7 +148,7 @@ conservan la versión con la que se crearon.
 
 | Pedido (`orders.status`) | Pago (`payment_status`) | Factura (`invoice_status`) |
 | --- | --- | --- |
-| recibido · buscando_comercio · aceptado_por_comercio · confirmado · enviado · listo_para_retiro · entregado · cancelado · arrepentimiento_solicitado | no_iniciado · integracion_pendiente · rechazado · autorizado · capturado · anulado · devolucion_pendiente · devuelto | no_corresponde · pendiente_emision_por_comercio · informada_por_comercio |
+| recibido · buscando_comercio · aceptado_por_comercio · confirmado · demo_completada (solo demo) · enviado · listo_para_retiro · entregado · cancelado · arrepentimiento_solicitado | no_iniciado · integracion_pendiente · simulacion_demo (solo demo) · rechazado · autorizado · capturado · anulado · devolucion_pendiente · devuelto | no_corresponde · pendiente_emision_por_comercio · informada_por_comercio |
 
 Las transiciones válidas están en `src/domain/states.ts`, y toda transición deja un evento en `order_events`.
 

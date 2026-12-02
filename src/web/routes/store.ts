@@ -262,14 +262,28 @@ export function storeRoutes(ctx: Ctx): Router {
         <p><a class="btn" href="/">Volver al catálogo</a></p>`);
     }
 
-    // Confirmado y siguientes.
+    // Recorrido de la demo: nunca se presenta como compra.
+    if (order.is_simulation) {
+      const sim = (label: string) => html`${label} <span class="badge">simulado</span>`;
+      return page(req, 'Demo completada', html`${header}
+        <h1>Demo completada: esto no es una compra</h1>
+        <div class="notice"><strong>Recorrido de demostración.</strong> No se procesó ningún pago (no hay procesador conectado), no se descontó stock del comercio y no corresponde factura. El comercio y la entrega son ficticios.</div>
+        <p>Estado: ${order.status === S.DEMO_COMPLETADA ? 'Demo completada' : sim(STATUS_LABEL[order.status as keyof typeof STATUS_LABEL])}</p>
+        <div class="two">${sellerBox}<div class="card"><h2>Entrega ${raw('<span class="badge">simulada</span>')}</h2><p>${order.delivery_estimate}</p>
+        <h2>Factura</h2><p>No corresponde: no hubo venta.</p>
+        <h2>Pago</h2><p>No se procesó ningún pago.</p></div></div>
+        <h2>Productos</h2>${itemsTable}${order.discount_cents ? html`<p>Descuento cupón ${order.coupon_code}: -${money(order.discount_cents)}</p>` : ''}<p class="price">Total de referencia ${money(order.total_cents)} (no cobrado)</p>
+        <p><a class="btn secondary" href="/ayuda?pedido=${order.public_code}">Consultas o reclamos</a> <a class="btn secondary" href="/arrepentimiento?pedido=${order.public_code}">Arrepentimiento</a></p>`);
+    }
+
+    // Confirmado (pago capturado por el procesador) y siguientes.
     return page(req, 'Tu pedido', html`${header}
       <h1>${order.status === S.CONFIRMADO ? '¡Compra confirmada!' : STATUS_LABEL[order.status as keyof typeof STATUS_LABEL]}</h1>
       <div class="two">${sellerBox}<div class="card"><h2>Entrega</h2><p>${order.delivery_estimate}</p>
       <h2>Factura</h2><p>${invoice?.status === 'informada_por_comercio'
         ? html`El vendedor informó la factura ${invoice.invoice_type} ${invoice.invoice_number} (${fmtDate(invoice.informed_at)}).`
         : html`La emite ${seller?.legal_name}. Todavía no fue informada.`}</p>
-      <h2>Pago</h2><p>${order.payment_status === 'simulacion_demo' ? 'DEMO: no se procesó ningún pago. No hay un procesador de pagos conectado.' : order.payment_status === 'capturado' ? html`Acreditado por el procesador (${order.payment_provider}).` : order.payment_status}</p></div></div>
+      <h2>Pago</h2><p>${order.payment_status === 'capturado' ? html`Acreditado por el procesador (${order.payment_provider}).` : order.payment_status}</p></div></div>
       <h2>Productos</h2>${itemsTable}${order.discount_cents ? html`<p>Descuento cupón ${order.coupon_code}: -${money(order.discount_cents)}</p>` : ''}<p class="price">Total ${money(order.total_cents)}</p>
       <p><a class="btn secondary" href="/ayuda?pedido=${order.public_code}">Consultas o reclamos</a> <a class="btn secondary" href="/arrepentimiento?pedido=${order.public_code}">Arrepentimiento</a></p>`);
   }

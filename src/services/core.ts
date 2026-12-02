@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Ctx } from '../context.js';
 import { get, run } from '../db/index.js';
-import { canTransition, OrderStatus } from '../domain/states.js';
+import { canTransition, OrderStatus, ORDER_STATUS, PAYMENT_STATUS } from '../domain/states.js';
 
 export const newId = () => randomUUID();
 
@@ -43,9 +43,18 @@ export function transition(
   extra: Record<string, unknown> = {},
   data?: Record<string, unknown>,
 ) {
-  const o = get<{ status: OrderStatus }>(ctx.db, 'SELECT status FROM orders WHERE id = ?', orderId);
+  const o = get<{ status: OrderStatus; payment_status: string; assigned_merchant_id: string | null }>(
+    ctx.db, 'SELECT status, payment_status, assigned_merchant_id FROM orders WHERE id = ?', orderId);
   if (!o) throw new TransitionError('Pedido inexistente');
   if (!canTransition(o.status, to)) throw new TransitionError(`Transición inválida ${o.status} -> ${to}`);
+  // Una venta solo se confirma con vendedor aceptado y captura confirmada por un procesador.
+  if (to === ORDER_STATUS.CONFIRMADO && (!o.assigned_merchant_id || o.payment_status !== PAYMENT_STATUS.CAPTURADO)) {
+    throw new TransitionError('No se puede confirmar sin comercio asignado y pago capturado por el procesador.');
+  }
+  // El cierre de demo solo existe en modo demo y con el paso de pago simulado.
+  if (to === ORDER_STATUS.DEMO_COMPLETADA && (!ctx.demoMode || o.payment_status !== PAYMENT_STATUS.SIMULACION_DEMO)) {
+    throw new TransitionError('El cierre de demo solo existe en modo demo.');
+  }
   const now = ctx.clock.now().toISOString();
   const cols = Object.keys(extra);
   run(

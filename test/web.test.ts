@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import request from 'supertest';
 import { setup, get } from './helpers.js';
+import { DemoPaymentGateway } from '../src/integrations/payments.js';
 import { createApp } from '../src/web/app.js';
 
 function cookieFrom(res: request.Response, name: string) {
@@ -54,6 +55,30 @@ describe('web', () => {
     const detail = await request(app).get(`/comercio/pedidos/${orderId}`).set('Cookie', mc);
     expect(detail.text).toMatch(/Ana Prueba/);
     expect(detail.text).toMatch(/NO aceptó recibir promociones/);
+  });
+
+  it('en modo demo la pantalla final dice "demo completada" y nunca "compra confirmada"', async () => {
+    const ctx = setup({ payments: new DemoPaymentGateway() });
+    const app = createApp(ctx, { adminToken: 'token-de-prueba' });
+    const add = await request(app).post('/carrito/agregar').type('form').send({ productId: 'p-silica-lavanda-38', quantity: 1 });
+    const co = await request(app).post('/checkout').set('Cookie', cookieFrom(add, 'cart')!).type('form').send({
+      deliveryMethod: 'envio', postalCode: 'B1623XYZ', streetAddress: 'Calle Falsa 123', fullName: 'Ana Prueba',
+      email: 'ana@ejemplo.invalid', phone: '1155550000', privacyAcknowledged: '1',
+    });
+    const orderUrl = co.headers.location as string;
+    const att = get<any>(ctx.db, "SELECT * FROM assignment_attempts WHERE outcome = 'pendiente'");
+    const mc = cookieFrom(await request(app).post('/comercio/entrar').type('form').send({ id: att.merchant_id }), 'merchant')!;
+    await request(app).post(`/comercio/ofertas/${att.id}`).set('Cookie', mc).type('form').send({ decision: 'aceptar' });
+    const [path, qs] = orderUrl.split('?');
+    await request(app).post(`${path}/pagar`).type('form').send({ t: new URLSearchParams(qs).get('t')!, termsAccepted: '1' });
+    const done = await request(app).get(orderUrl);
+    expect(done.text).toMatch(/Demo completada: esto no es una compra/);
+    expect(done.text).toMatch(/no se descontó stock/);
+    expect(done.text).not.toMatch(/Compra confirmada/i);
+    const orderId = get<any>(ctx.db, 'SELECT id FROM orders').id;
+    const detail = await request(app).get(`/comercio/pedidos/${orderId}`).set('Cookie', mc);
+    expect(detail.text).toMatch(/Recorrido de demostración \(simulado\)/);
+    expect(detail.text).not.toMatch(/Informar factura/);
   });
 
   it('token inválido no muestra el pedido', async () => {
