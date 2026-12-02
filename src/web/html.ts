@@ -123,6 +123,7 @@ td,th{font-variant-numeric:tabular-nums}
 .added-toast{position:sticky;top:8px;z-index:20;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--brand);border-left:6px solid var(--brand);border-radius:12px;padding:12px 16px;margin:12px 0;box-shadow:0 6px 20px rgba(0,0,0,.12)}
 .added-toast p{margin:0;min-width:0}.added-toast .actions{display:flex;gap:8px;flex-wrap:wrap}
 @media (max-width:560px){.added-toast .actions{width:100%}.added-toast .actions .btn{flex:1}}
+.back-link{margin:4px 0 8px;font-weight:600}.back-link a{text-decoration:none;display:inline-flex;align-items:center;min-height:44px}.back-link a:hover{text-decoration:underline}
 .buy-box{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
 [id^="p-"]{scroll-margin-top:120px}
 .filters-admin{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;align-items:end;margin:12px 0 4px}.filters-admin label{margin:0 0 4px;font-size:14px}

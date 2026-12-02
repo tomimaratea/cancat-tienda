@@ -204,4 +204,17 @@ describe('web', () => {
       expect(r.headers.location.startsWith('/?agregado=')).toBe(true);
     }
   });
+
+  it('el carrito tiene "Seguir comprando" que vuelve al catálogo con los filtros', async () => {
+    const ctx = setup();
+    const app = createApp(ctx, { adminToken: 'token-de-prueba' });
+    const home = await request(app).get('/?especie=gato&orden=precio_asc');
+    const seguir = cookieFrom(home, 'seguir')!;
+    const add = await request(app).post('/carrito/agregar').type('form').send({ productId: 'p-silica-lavanda-38', quantity: 1 });
+    const cart = await request(app).get('/carrito').set('Cookie', `${cookieFrom(add, 'cart')}; ${seguir}`);
+    expect(cart.text).toContain('href="/?especie=gato&amp;orden=precio_asc">← Seguir comprando');
+    const evil = await request(app).get('/carrito').set('Cookie', 'seguir=%2F%2Fevil.example');
+    expect(evil.text).toContain('href="/">← Seguir comprando');
+  });
 });
+

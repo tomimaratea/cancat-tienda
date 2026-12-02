@@ -42,6 +42,12 @@ export function storeRoutes(ctx: Ctx): Router {
     return `${u.pathname}${u.search}`;
   };
 
+  /** Última vista del catálogo (con sus filtros), para "Seguir comprando" y "Volver al catálogo". */
+  const catalogReturn = (req: Request) => {
+    const v = cookies(req).seguir;
+    return v && /^\/(?!\/)/.test(v) && (v === '/' || v.startsWith('/?')) ? v : '/';
+  };
+
   /** Vuelve a la página de origen (solo rutas internas de la tienda) con el aviso de producto agregado. */
   const backWithAdded = (from: unknown, productId: string) => {
     const path = typeof from === 'string' && /^\/(?!\/)/.test(from) && !from.startsWith('/carrito') && !from.startsWith('/checkout') ? from : '/';
@@ -65,6 +71,7 @@ export function storeRoutes(ctx: Ctx): Router {
     const pesos = (n: number) => money(n * 100).replace(/,00$/, '');
     const active = activeCatalogFilters(f, pesos);
     const refPrice = STORE_CONFIG.pricesAreReference;
+    setCookie(res, 'seguir', backPath(req), 60 * 60 * 24);
 
     const qs = (over: Record<string, string>) => {
       const p = new URLSearchParams();
@@ -137,7 +144,7 @@ export function storeRoutes(ctx: Ctx): Router {
     const stock = networkStock();
     const has = (stock.get(p.id) ?? 0) > 0;
     res.send(page(req, p.name, html`
-      <p><a href="/">← Volver al catálogo</a></p>
+      <p><a href="${catalogReturn(req)}">← Volver al catálogo</a></p>
       <div class="two" style="align-items:start">
         <div class="card">${productImage(p, true)}</div>
         <div class="stack">
@@ -201,6 +208,7 @@ export function storeRoutes(ctx: Ctx): Router {
     const cart = getCart(ctx, cookies(req).cart);
     const added = req.query.agregado ? get<any>(ctx.db, 'SELECT name FROM products WHERE id = ?', String(req.query.agregado)) : undefined;
     res.send(page(req, 'Carrito', html`
+      <p class="back-link"><a href="${catalogReturn(req)}">← Seguir comprando</a></p>
       ${steps(1)}
       <h1>Carrito</h1>
       ${added ? html`<p class="success" role="status">✓ Agregaste <strong>${added.name}</strong> al carrito.</p>` : ''}
@@ -216,7 +224,7 @@ export function storeRoutes(ctx: Ctx): Router {
             <button class="link" name="remove" value="1" aria-label="Quitar ${i.name} del carrito">Quitar</button>
           </form></div><strong>${money(i.line_cents)}</strong></li>`)}
         </ul>
-        <p><a href="/">← Seguir comprando</a></p></div>
+        <p><a href="${catalogReturn(req)}">← Seguir comprando</a></p></div>
         <aside>${cartSummary(cart, 'Resumen')}<p><a class="btn block" href="/checkout">Continuar a entrega</a></p></aside>
       </div>`}`));
   });

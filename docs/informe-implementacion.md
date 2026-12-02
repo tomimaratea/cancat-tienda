@@ -363,10 +363,12 @@ su diseño):
   entrega. Diferencia con Mercado Libre: allí "Comprar ahora" compra solo ese producto; acá suma
   al carrito y se compra todo lo que haya en él.
 - La vuelta solo acepta rutas internas de la tienda (no redirige a otros sitios).
+- **Seguir comprando** arriba del carrito (y abajo de la lista): vuelve a la última vista del
+  catálogo con sus filtros. "Volver al catálogo" en la ficha del producto hace lo mismo.
 
 Archivos: `src/web/routes/store.ts`, `src/web/html.ts`, `src/browser/main.ts`,
 `src/browser/shell.html`, `test/web.test.ts`, `README.md`.
 
-**Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 72 tests (uno nuevo);
+**Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 73 tests (dos nuevos);
 demo construida y recorrida con Chromium a 1280 y 390 px sin desborde ni errores de consola.
 
