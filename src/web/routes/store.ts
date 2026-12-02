@@ -428,7 +428,7 @@ export function storeRoutes(ctx: Ctx): Router {
             <p class="small muted">No se cobró nada.</p></div></div>
           <p class="small">Guardá el enlace de esta página para volver a tu pedido.</p>
           <form method="post" action="/pedido/${order.public_code}/cancelar"><input type="hidden" name="t" value="${token}"><button class="secondary">Cancelar pedido</button></form>
-          ${ctx.demoMode ? html`<div class="notice small"><strong>Demo:</strong> en unos segundos el comercio ficticio acepta solo. Si querés responder vos, cambiá a la vista <a href="/comercio" data-mode="comercio">Comercio</a>. Este recuadro no existe fuera de la demo.</div>` : ''}
+          ${ctx.demoMode ? html`<div class="notice small">${STORE_CONFIG.demoAutoAcceptSeconds ? html`<strong>Demo:</strong> en unos segundos el comercio ficticio acepta solo. Si querés responder vos, cambiá a la vista <a href="/comercio" data-mode="comercio">Comercio</a>.` : html`<strong>Demo: el pedido espera que un comercio lo acepte.</strong> Cambiá a la vista <a href="/comercio" data-mode="comercio">Comercio</a>, entrá al comercio que tiene la oferta y aceptala o rechazala. Después volvé a Comprador.`} Este recuadro no existe fuera de la demo.</div>` : ''}
         </div>
         <aside><div class="card summary"><h2>Tu pedido</h2>${itemList}${priceLines('Subtotal')}</div></aside></div>`,
         { refreshSeconds: ctx.demoMode ? 3 : 5 });

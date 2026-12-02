@@ -216,7 +216,7 @@ export const STORE_CONFIG = {
    * la acepta solo después de estos segundos, para que el recorrido del comprador no quede
    * esperando. 0 lo desactiva.
    */
-  demoAutoAcceptSeconds: 3,
+  demoAutoAcceptSeconds: 0,
   paymentMethodsDescription:
     'Tarjeta de crédito o débito y otros medios que habilite el procesador de pagos (a definir: integración de pagos pendiente).',
   consumerAgencyUrl: 'https://www.argentina.gob.ar/produccion/defensadelconsumidor',

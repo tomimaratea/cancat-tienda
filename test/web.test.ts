@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, onTestFinished } from 'vitest';
+import { STORE_CONFIG } from '../src/config/defaults.js';
 import request from 'supertest';
 import { setup, get } from './helpers.js';
 import { DemoPaymentGateway } from '../src/integrations/payments.js';
@@ -218,7 +219,21 @@ describe('web', () => {
     expect(evil.text).toContain('href="/">← Seguir comprando');
   });
 
-  it('demo: si nadie responde, el comercio ficticio acepta solo a los pocos segundos', async () => {
+  it('demo: por defecto el pedido espera la respuesta del comercio', async () => {
+    const ctx = setup({ payments: new DemoPaymentGateway() });
+    const app = createApp(ctx, { adminToken: 'token-de-prueba' });
+    const add = await request(app).post('/carrito/agregar').type('form').send({ productId: 'p-silica-lavanda-38', quantity: 1 });
+    const co = await request(app).post('/checkout').set('Cookie', cookieFrom(add, 'cart')!).type('form').send({ deliveryMethod: 'envio', postalCode: 'B1623XYZ' });
+    ctx.clock.advanceMinutes(1);
+    const page = await request(app).get(co.headers.location as string);
+    expect(page.text).toMatch(/Estamos preparando tu pedido/);
+    expect(page.text).toMatch(/el pedido espera que un comercio lo acepte/);
+  });
+
+  it('demo: con la aceptación automática activada, el comercio ficticio acepta solo', async () => {
+    const prev = STORE_CONFIG.demoAutoAcceptSeconds;
+    (STORE_CONFIG as any).demoAutoAcceptSeconds = 3;
+    onTestFinished(() => { (STORE_CONFIG as any).demoAutoAcceptSeconds = prev; });
     const ctx = setup({ payments: new DemoPaymentGateway() });
     const app = createApp(ctx, { adminToken: 'token-de-prueba' });
     const add = await request(app).post('/carrito/agregar').type('form').send({ productId: 'p-silica-lavanda-38', quantity: 1 });

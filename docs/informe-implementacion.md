@@ -380,11 +380,11 @@ en la factura o en los términos y condiciones.
 
 - **Espera:** "Estamos buscando un comercio para tu pedido" pasa a **"Estamos preparando tu
   pedido"**, con el mismo indicador de carga.
-- **Por qué se quedaba cargando:** no era un error. La demo esperaba a que alguien aceptara la
-  oferta desde la vista Comercio, o a que venciera el plazo de 15 minutos. Ahora, **solo en modo
-  demo**, si nadie responde en 3 segundos el comercio ficticio acepta solo
-  (`STORE_CONFIG.demoAutoAcceptSeconds`; queda el evento `aceptacion_automatica_demo`, marcado
-  como simulado). Se puede seguir respondiendo a mano desde la vista Comercio.
+- **Por qué se quedaba cargando:** no era un error. La demo espera a que alguien acepte la
+  oferta desde la vista Comercio (o a que venza el plazo de 15 minutos). Tomi decidió dejarlo así
+  porque muestra el flujo completo; el recuadro de la demo ahora lo explica paso a paso. Existe
+  una aceptación automática opcional solo para la demo (`STORE_CONFIG.demoAutoAcceptSeconds`,
+  hoy en 0, desactivada).
 - **Textos del recorrido:** se quitaron las menciones a comercios y a la red en el catálogo
   ("Disponible"), el carrito, la entrega ("Retiro en local", botón "Continuar"), la revisión ("Tu
   pedido está listo para confirmar", "Reservamos tus productos"), los plazos de entrega, el
@@ -400,8 +400,8 @@ confirmar alcanza para la información previa obligatoria (Ley 24.240, art. 4; C
 y 1105 a 1116), y si el aviso de privacidad y los términos cubren que los datos de entrega los
 recibe el vendedor. Esto no es un dictamen.
 
-**Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 74 tests (uno nuevo
-para la aceptación automática de la demo); demo construida y recorrida con Chromium a 1280 y
-390 px (la aceptación automática llegó en unos 2 segundos), sin desborde ni errores de consola.
+**Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 75 tests (dos nuevos
+sobre la espera de la demo); demo construida y recorrida con Chromium a 1280 y 390 px, sin
+desborde ni errores de consola.
 **No** se publicó la demo con estos cambios.
 
