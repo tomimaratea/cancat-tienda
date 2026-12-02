@@ -131,6 +131,6 @@ export const STORE_CONFIG = {
   withdrawalDays: 10,
   currency: 'ARS',
   paymentMethodsDescription:
-    'Tarjeta de crédito o débito y otros medios que habilite el procesador de pagos (PENDIENTE de integración).',
+    'Tarjeta de crédito o débito y otros medios que habilite el procesador de pagos (a definir: integración de pagos pendiente).',
   consumerAgencyUrl: 'https://www.argentina.gob.ar/produccion/defensadelconsumidor',
 };

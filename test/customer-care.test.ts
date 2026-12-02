@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { setup, placeOrder, pendingAttempt, order, get } from './helpers.js';
+import { setup, placeOrder, pendingAttempt, order, get, buyer } from './helpers.js';
 import { respondToOffer } from '../src/services/assignment.js';
 import { payAndConfirm, merchantUpdateFulfillment } from '../src/services/orders.js';
 import { requestWithdrawal, createTicket, resolveTicket } from '../src/services/customer-care.js';
@@ -9,7 +9,7 @@ async function confirmed(ctx: any) {
   const { id, publicCode } = await placeOrder(ctx);
   const a = pendingAttempt(ctx, id);
   await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
-  await payAndConfirm(ctx, id, true);
+  await payAndConfirm(ctx, id, true, buyer());
   return { id, publicCode, merchantId: a.merchant_id as string };
 }
 

@@ -6,6 +6,7 @@ import { all, get, run } from '../../db/index.js';
 import { STATUS_LABEL } from '../../domain/states.js';
 import { describeAttemptsForAdmin, processTimeouts } from '../../services/assignment.js';
 import { money } from '../../services/core.js';
+import { alternativeNoticeAvailable, alternativeNoticeRequest, notifyAlternative } from '../../services/orders.js';
 import { registerAttributableIncident, resolveTicket } from '../../services/customer-care.js';
 import { getActiveConfig, recalculateAll, saveConfig } from '../../services/scores.js';
 import { dashboard, reasonLabel, referenceBusinesses } from '../../services/dashboard.js';
@@ -22,7 +23,9 @@ const digest = (s: string) => createHash('sha256').update(s).digest();
  */
 export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess = false): Router {
   const r = Router();
-  const page = (title: string, body: Raw) => layout({ title, demo: ctx.demoMode, section: 'admin' }, body);
+  const NAV_BY_TITLE: Record<string, string> = { 'Comercios de referencia': 'Prospectos', 'Parámetros de asignación': 'Asignación' };
+  const page = (title: string, body: Raw, nav?: string) =>
+    layout({ title, demo: ctx.demoMode, section: 'admin', nav: nav ?? NAV_BY_TITLE[title] ?? (title.startsWith('Pedido ') ? 'Pedidos' : title.startsWith('Comercio ') ? 'Comercios' : undefined) }, body);
 
   r.use((req, res, next) => {
     if (openAccess) return next();
@@ -61,25 +64,33 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
     const maxReason = Math.max(1, ...d.reasons.map((r) => r.n));
     const demo = ctx.demoMode && ctx.clock instanceof DemoClock;
     const msg = req.query.msg ? String(req.query.msg) : '';
-    res.send(page('Tablero', html`<h1>Tablero de control</h1>
-      ${msg ? html`<p class="ok">${msg}</p>` : ''}
-      ${demo ? html`<div class="card demo-panel"><strong>Simulador (demo)</strong> · Reloj de la demo: ${fmtDate(d.now)}
+    res.send(page('Tablero', html`<div class="page-head"><h1>Tablero de control</h1>${demo ? html`<span class="small muted">Reloj de la demo: ${fmtDate(d.now)}</span>` : ''}</div>
+      ${msg ? html`<p class="success" role="status">${msg}</p>` : ''}
+      ${ctx.demoMode ? html`<p class="notice small"><strong>Datos ficticios.</strong> Comercios, compradores y pedidos de esta demo son simulados. Los comercios reales relevados figuran solo en <a href="/admin/prospectos">Prospectos</a>, como no adheridos. Los recorridos de demo nunca cuentan como ventas.</p>` : ''}
+      ${demo ? html`<details class="card demo-panel"><summary>Simulador de la demo</summary>
         <div class="row">
           <form method="post" action="/admin/demo/generar"><button>Generar 30 pedidos simulados (14 días)</button></form>
           <form method="post" action="/admin/demo/responder"><button class="secondary">Simular respuestas pendientes</button></form>
           <form method="post" action="/admin/demo/avanzar"><input type="hidden" name="min" value="15"><button class="secondary">Adelantar 15 min</button></form>
           <form method="post" action="/admin/demo/avanzar"><input type="hidden" name="min" value="120"><button class="secondary">Adelantar 2 h</button></form>
           <form method="post" action="/admin/demo/avanzar"><input type="hidden" name="min" value="1440"><button class="secondary">Adelantar 1 día</button></form>
-        </div><p class="small muted">Adelantar el reloj vence ofertas sin respuesta (pasa al siguiente comercio), reservas sin pago y mueve los envíos simulados.</p></div>` : ''}
+        </div><p class="small muted">Adelantar el reloj vence ofertas sin respuesta (pasa al siguiente comercio), reservas sin pago y mueve los envíos simulados.</p></details>` : ''}
+      <h2>Pedidos y ventas</h2>
       <div class="tiles">
         ${tile('Pedidos', String(k.pedidos), `${k.enCurso} en curso`)}
         ${tile('Ventas confirmadas (pago capturado)', String(k.confirmados), money(k.ventasCents))}
-        ${tile('Recorridos demo completados', String(k.demosCompletadas), 'simulados: no son ventas, sin pago ni stock')}
+        <div class="card tile" style="background:var(--demo);color:var(--demo-ink)"><div class="small">Recorridos demo completados <span class="badge sim">simulado</span></div><div class="kpi">${k.demosCompletadas}</div><div class="small">No son ventas: sin pago, stock ni factura</div></div>
         ${tile('Sin comercio disponible', String(k.sinComercio), `${k.reservaVencida} reservas vencidas sin pago`)}
+      </div>
+      <h2>Asignación y cumplimiento</h2>
+      <div class="tiles">
         ${tile('Asignados al 1.er intento', pct(k.asignadosPrimerIntento), `${num(k.intentosPromedio, 'intentos')} en promedio`)}
         ${tile('Hasta que un comercio acepta', num(k.minutosHastaAceptacion, 'min'), `respuesta media ${num(k.minutosRespuestaComercio, 'min')}`)}
         ${tile('Hasta la confirmación', num(k.minutosHastaConfirmacion, 'min'), 'desde que el cliente inicia')}
         ${tile('Confirmación a entrega', num(k.horasHastaEntrega, 'h'), `${k.entregados} entregados · ${k.entregasSimuladas} entregas simuladas`)}
+      </div>
+      <h2>Atención</h2>
+      <div class="tiles">
         ${tile('Reclamos y consultas', `${k.reclamosAbiertos} abiertos`, `${k.reclamosResueltos} resueltos · ${num(k.horasResolucion, 'h')} promedio`)}
         ${tile('Arrepentimientos', String(k.arrepentimientos))}
         ${tile('Descuentos absorbidos por CanCat', money(k.descuentoCanCatCents), 'cupones de origen')}
@@ -88,7 +99,7 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
       <h2>Comercios adheridos</h2>
       <p class="small muted">Puntaje = desempeño operativo (no usa volumen mayorista ni precios). <a href="/admin/prospectos">Ver comercios de referencia no adheridos</a>.</p>
       <div class="tablewrap"><table><thead><tr><th>Comercio</th><th>Estado</th><th>Envíos</th><th>Puntaje</th><th>Ofertas</th><th>Aceptó</th><th>Rechazos (motivo)</th><th>Sin respuesta</th><th>Resp. media</th><th>Ventas</th><th>Demos</th><th>Entregas a tiempo</th><th>Reclamos (atribuibles)</th></tr></thead><tbody>
-      ${d.merchants.map((m) => html`<tr><td><a href="/admin/comercios/${m.id}">${m.trade_name}</a><br><span class="small muted">${m.locality ?? ''} · ${m.distanceToCenterKm.toFixed(1)} km de El Cantón</span></td>
+      ${d.merchants.map((m) => html`<tr><td><a href="/admin/comercios/${m.id}">${m.trade_name}</a>${m.is_demo ? html` <span class="badge sim">ficticio</span>` : ''}<br><span class="small muted">${m.locality ?? ''} · ${m.distanceToCenterKm.toFixed(1)} km de El Cantón</span></td>
         <td><span class="badge">${m.status}</span></td><td class="small">${m.delivery_mode === 'propia' ? 'Reparto propio' : 'Tercerizado'}</td>
         <td>${m.score ?? '-'}</td><td>${m.offers}</td><td>${m.offers ? `${m.accepted} (${Math.round((m.accepted / m.offers) * 100)} %)` : '0'}</td>
         <td class="small">${m.rejections.length ? m.rejections.map(([c, n]: [string, number]) => html`${reasonLabel(c)}: ${n}<br>`) : '-'}</td>
@@ -169,10 +180,11 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
   r.get('/pedidos', (_req, res) => {
     const orders = all<any>(ctx.db, `SELECT o.*, m.trade_name FROM orders o LEFT JOIN merchants m ON m.id = o.assigned_merchant_id ORDER BY o.created_at DESC LIMIT 200`);
     res.send(page('Pedidos', html`<h1>Pedidos</h1>
+      ${ctx.demoMode ? html`<p class="small muted">Los pedidos marcados <span class="badge sim">simulado</span> son recorridos de demostración: no hubo pago, consumo de stock ni factura.</p>` : ''}
       <form method="post" action="/admin/tick"><button class="secondary">Procesar vencimientos ahora</button></form>
       <div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Creado</th><th>Estado</th><th>Comercio asignado</th><th>Pago</th><th>Factura</th><th>Total</th></tr></thead><tbody>
       ${orders.map((o) => html`<tr><td><a href="/admin/pedidos/${o.id}">${o.public_code}</a></td><td>${fmtDate(o.created_at)}</td>
-        <td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}${o.cancel_reason ? html`<br><span class="small muted">${o.cancel_reason}</span>` : ''}</td>
+        <td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}${o.is_simulation ? html` <span class="badge sim">simulado</span>` : ''}${o.cancel_reason ? html`<br><span class="small muted">${o.cancel_reason}</span>` : ''}</td>
         <td>${o.trade_name ?? '-'}</td><td>${o.payment_status}${o.payment_provider ? ` (${o.payment_provider})` : ''}</td><td>${o.invoice_status}</td><td>${money(o.total_cents ?? o.subtotal_cents)}</td></tr>`)}
       </tbody></table></div>`));
   });
@@ -192,9 +204,11 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
     const emails = all<any>(ctx.db, 'SELECT kind, to_address, status, provider, created_at FROM emails WHERE order_id = ?', o.id);
     const disclosures = all<any>(ctx.db, 'SELECT * FROM buyer_data_disclosures WHERE order_id = ?', o.id);
     const shipment = get<any>(ctx.db, 'SELECT * FROM shipments WHERE order_id = ?', o.id);
+    const alt = alternativeNoticeRequest(ctx, o.id);
     const msg = req.query.msg ? [String(req.query.msg)] : undefined;
     res.send(page(`Pedido ${o.public_code}`, html`<p><a href="/admin/pedidos">← Pedidos</a></p><h1>Pedido ${o.public_code}</h1>${errorsBox(msg)}
-      <p>Estado: <strong>${o.status}</strong> ${o.cancel_reason ?? ''} · Pago: ${o.payment_status} · Factura: ${o.invoice_status} · Config v${o.config_version_id}</p>
+      ${o.is_simulation ? html`<p class="notice small"><strong>Pedido de demostración (simulado).</strong> Sin pago, sin consumo de stock y sin factura.</p>` : ''}
+      <p>Estado: <strong>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}</strong> ${o.cancel_reason ?? ''} · Pago: ${o.payment_status} · Factura: ${o.invoice_status} · Config v${o.config_version_id}</p>
       <p>Origen: <strong>${o.origin ?? 'directo'}</strong>${o.coupon_code ? html` · cupón ${o.coupon_code}: -${money(o.discount_cents)} (absorbe ${o.discount_funded_by})` : ''} · Subtotal ${money(o.subtotal_cents)} · Envío ${money(o.shipping_cents)} · Total ${money(o.total_cents)}</p>
       ${shipment ? html`<p>Envío tercerizado: ${shipment.provider}${shipment.is_simulated ? ' (simulado)' : ''} · seguimiento ${shipment.tracking_code ?? '-'} · <strong>${shipment.status}</strong> · costo ${money(shipment.cost_cents)}</p>` : ''}
       <h2>Intentos de asignación</h2>
@@ -215,11 +229,22 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
       <h2>Eventos</h2><div class="tablewrap"><table><tbody>${events.map((e) => html`<tr><td>${fmtDate(e.created_at)}</td><td>${e.type}</td><td>${e.from_status ?? ''} → ${e.to_status ?? ''}</td><td>${e.actor}</td><td class="small">${e.data_json ?? ''}</td></tr>`)}</tbody></table></div>
       <h2>Pagos</h2><div class="tablewrap"><table><tbody>${payments.map((p) => html`<tr><td>${fmtDate(p.created_at)}</td><td>${p.provider}</td><td>${p.operation}</td><td>${p.result}</td><td>${p.reference ?? ''}</td><td>${p.detail ?? ''}</td></tr>`)}</tbody></table></div>
       <h2>Datos del comprador compartidos</h2>${disclosures.length ? html`<ul>${disclosures.map((d) => html`<li>${fmtDate(d.disclosed_at)} · ${d.merchant_id} · ${d.fields} · ${d.purpose}</li>`)}</ul>` : html`<p>No se compartieron.</p>`}
-      <h2>Correos</h2><ul>${emails.map((e) => html`<li>${e.kind} → ${e.to_address} · ${e.status} (${e.provider})</li>`)}</ul>
+      <h2>Correos</h2>${emails.length ? html`<ul>${emails.map((e) => html`<li>${e.kind} → ${e.to_address} · ${e.status} (${e.provider})</li>`)}</ul>` : html`<p class="muted">Ninguno.</p>`}
+      ${o.cancel_reason === 'sin_comercio_disponible' ? html`<h2>Aviso de alternativa al comprador</h2>
+        ${alternativeNoticeAvailable(ctx)
+          ? alt ? alt.notified_at ? html`<p>Aviso enviado el ${fmtDate(alt.notified_at)}.</p>`
+            : html`<form method="post" action="/admin/pedidos/${o.id}/avisar-alternativa" class="card"><p>El comprador pidió un único aviso si aparece una alternativa. Envialo solo si verificaste que hay un comercio con disponibilidad.</p><button>Enviar aviso único</button></form>`
+            : html`<p class="muted">El comprador no pidió aviso.</p>`
+          : html`<p class="muted">No disponible: no hay un servicio de correo verificado, así que la tienda no ofrece el aviso ni guarda correos.</p>`}` : ''}
       ${o.assigned_merchant_id ? html`<h2>Registrar incumplimiento atribuible verificado</h2>
       <form method="post" action="/admin/pedidos/${o.id}/incidente" class="card">
         <label for="tipo">Tipo</label><select id="tipo" name="tipo"><option value="faltante">Faltante</option><option value="cancelacion">Cancelación</option><option value="reclamo">Reclamo procedente</option></select>
         <label for="nota">Evidencia</label><textarea id="nota" name="nota" required></textarea><p><button>Registrar</button></p></form>` : ''}`));
+  });
+
+  r.post('/pedidos/:id/avisar-alternativa', async (req, res) => {
+    const out = await notifyAlternative(ctx, req.params.id, 'admin');
+    res.redirect(303, `/admin/pedidos/${req.params.id}${out.ok ? '' : `?msg=${encodeURIComponent(out.message)}`}`);
   });
 
   r.post('/pedidos/:id/incidente', (req, res) => {
@@ -242,7 +267,7 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
       ${ms.map((m) => {
         const s = snaps.get(m.id);
         const cps = all<any>(ctx.db, 'SELECT postal_code FROM merchant_coverage WHERE merchant_id = ?', m.id).map((c) => c.postal_code).join(', ');
-        return html`<tr><td><a href="/admin/comercios/${m.id}">${m.trade_name}</a>${m.is_demo ? html` <span class="badge">demo</span>` : ''}</td>
+        return html`<tr><td><a href="/admin/comercios/${m.id}">${m.trade_name}</a>${m.is_demo ? html` <span class="badge sim">ficticio</span>` : ''}</td>
           <td class="small">${m.legal_name}<br>${m.cuit} · ${m.iva_condition}<br>${m.legal_address}</td>
           <td><form method="post" action="/admin/comercios/${m.id}/estado"><select name="status" aria-label="Estado">${['pendiente_alta', 'activo', 'suspendido', 'baja'].map((st) => html`<option ${st === m.status ? 'selected' : ''}>${st}</option>`)}</select> <button class="secondary">Guardar</button></form></td>
           <td class="small">${cps}<br>Radio ${m.coverage_radius_km} km · Capacidad ${m.daily_capacity}/día</td>
@@ -272,7 +297,7 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
     const inv = all<any>(ctx.db, 'SELECT p.name, i.quantity, i.offered, i.updated_at FROM merchant_inventory i JOIN products p ON p.id = i.product_id WHERE i.merchant_id = ? ORDER BY p.name', m.id);
     const comp = get<any>(ctx.db, 'SELECT * FROM merchant_compliance WHERE merchant_id = ?', m.id);
     const last = snaps[0] && JSON.parse(snaps[0].factors_json);
-    res.send(page(m.trade_name, html`<p><a href="/admin/comercios">← Comercios</a></p><h1>${m.trade_name}</h1>
+    res.send(page(`Comercio ${m.trade_name}`, html`<p><a href="/admin/comercios">← Comercios</a></p><h1>${m.trade_name}</h1>
       <div class="two"><div class="card"><h2>Datos legales</h2><p>${m.legal_name}<br>CUIT ${m.cuit} · ${m.iva_condition}<br>${m.legal_address}<br>${m.contact_email} · ${m.contact_phone}</p>
         <h2>Operación</h2><p>Envío: ${m.offers_delivery ? `sí, ${money(m.shipping_cost_cents)}, ${m.delivery_days_min}-${m.delivery_days_max} días hábiles` : 'no'}<br>Retiro: ${m.offers_pickup ? `sí, ${m.pickup_ready_hours} h` : 'no'}<br>Capacidad diaria: ${m.daily_capacity}</p>
         <h2>Estándares</h2><p>Capacitaciones ${comp?.trainings_completed ?? 0}/${comp?.trainings_required ?? 0} · Auditoría de marca ${comp?.brand_audit_items_passed ?? 0}/${comp?.brand_audit_items_total ?? 0} (${fmtDate(comp?.audited_at)})</p></div>

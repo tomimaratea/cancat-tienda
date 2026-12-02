@@ -5,11 +5,19 @@ import { all, get } from '../../db/index.js';
 import { ORDER_STATUS, STATUS_LABEL } from '../../domain/states.js';
 import { money } from '../../services/core.js';
 import {
-  cancelBeforePayment, createOrderFromCart, customerOrderView, ensureCart, findOrderByToken, getCart,
-  payAndConfirm, PaymentFlowError, setCartItem, ValidationError,
+  alternativeNoticeAvailable, alternativeNoticeRequest, BuyerInput, cancelBeforePayment, createOrderFromCart, customerOrderView,
+  ensureCart, findOrderByToken, getCart, payAndConfirm, PaymentFlowError, requestAlternativeNotice, setCartItem, ValidationError,
 } from '../../services/orders.js';
-import { errorsBox, fmtDate, html, layout, raw, Raw } from '../html.js';
+import { cfg, errorsBox, fmtDate, html, layout, raw, Raw, steps } from '../html.js';
 import { cookies, setCookie } from '../cookies.js';
+
+type Sort = 'relevancia' | 'nombre' | 'precio_asc' | 'precio_desc';
+const SORTS: Record<Sort, string> = {
+  relevancia: 'Destacados',
+  nombre: 'Nombre (A-Z)',
+  precio_asc: 'Precio: menor a mayor',
+  precio_desc: 'Precio: mayor a menor',
+};
 
 export function storeRoutes(ctx: Ctx): Router {
   const r = Router();
@@ -17,117 +25,206 @@ export function storeRoutes(ctx: Ctx): Router {
     const id = cookies(req).cart;
     return id ? getCart(ctx, id).items.reduce((a: number, i: any) => a + i.quantity, 0) : 0;
   };
-  const page = (req: Request, title: string, body: Raw, extra: { refreshSeconds?: number } = {}) =>
+  const page = (req: Request, title: string, body: Raw, extra: { refreshSeconds?: number; query?: string } = {}) =>
     layout({ title, demo: ctx.demoMode, cartCount: cartCount(req), section: 'tienda', ...extra }, body);
 
+  /** Unidades ofrecidas por comercios activos de la red (dato operativo real del sistema, sin inventar). */
+  const networkStock = () => {
+    const m = new Map<string, number>();
+    for (const row of all<any>(
+      ctx.db,
+      `SELECT i.product_id, SUM(i.quantity) q FROM merchant_inventory i JOIN merchants m ON m.id = i.merchant_id
+        WHERE m.status = 'activo' AND i.offered = 1 GROUP BY i.product_id`,
+    )) m.set(row.product_id, row.q);
+    return m;
+  };
+
+  const availability = (stock: Map<string, number>, productId: string) =>
+    (stock.get(productId) ?? 0) > 0
+      ? html`<span class="avail ok">Hay comercios con stock. Se confirma según tu zona.</span>`
+      : html`<span class="avail warn">Sin stock en la red por ahora</span>`;
+
+  // ---------- Catálogo ----------
+
   r.get('/', (req, res) => {
-    const products = all<any>(ctx.db, 'SELECT * FROM products WHERE active = 1 ORDER BY category, name');
+    const q = String(req.query.q ?? '').trim().slice(0, 80);
+    const especie = ['perro', 'gato'].includes(String(req.query.especie)) ? String(req.query.especie) : '';
+    const categorias = all<any>(ctx.db, 'SELECT DISTINCT category FROM products WHERE active = 1 AND category IS NOT NULL ORDER BY category').map((c) => c.category as string);
+    const categoria = categorias.includes(String(req.query.categoria)) ? String(req.query.categoria) : '';
+    const orden: Sort = (String(req.query.orden) in SORTS ? String(req.query.orden) : 'relevancia') as Sort;
+
+    const where = ['active = 1'];
+    const args: any[] = [];
+    if (q) {
+      where.push("(name LIKE ? ESCAPE '\\' OR presentation LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\' OR sku LIKE ? ESCAPE '\\')");
+      const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      args.push(like, like, like, like);
+    }
+    if (especie) { where.push("species IN (?, 'ambos')"); args.push(especie); }
+    if (categoria) { where.push('category = ?'); args.push(categoria); }
+    const orderBy = { relevancia: 'rowid', nombre: 'name', precio_asc: 'price_cents, name', precio_desc: 'price_cents DESC, name' }[orden];
+    const products = all<any>(ctx.db, `SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY ${orderBy}`, ...args);
+    const stock = networkStock();
+    const filtered = Boolean(q || especie || categoria);
+
+    const qs = (over: Record<string, string>) => {
+      const p = new URLSearchParams();
+      const v = { q, especie, categoria, orden: orden === 'relevancia' ? '' : orden, ...over };
+      for (const [k, val] of Object.entries(v)) if (val) p.set(k, val);
+      const s = p.toString();
+      return s ? `/?${s}` : '/';
+    };
+    const chip = (value: string, label: string) =>
+      html`<a href="${qs({ especie: value })}" aria-current="${especie === value ? 'true' : 'false'}">${label}</a>`;
+
     res.send(page(req, 'Tienda', html`
-      <h1>Productos CanCat para tu perro y tu gato</h1>
-      <p class="muted">Comprás en CanCat y te vende y entrega un comercio asociado cercano a tu domicilio. Antes de confirmar vas a ver quién es el vendedor, el precio final y el plazo de entrega.</p>
+      <div class="page-head"><h1>Productos CanCat para tu perro y tu gato</h1></div>
+      <p class="muted" style="max-width:70ch;margin-top:0">Elegí tus productos y te los vende y entrega un pet shop o comercio asociado cerca tuyo. Antes de cerrar el pedido vas a ver quién vende, el precio final y el plazo.</p>
       ${ctx.demoMode ? html`<p class="small notice">Productos, códigos y fotos tomados de cancat.com.ar. <strong>Los precios son de referencia para la demo</strong>: el sitio de CanCat no publica precios al público.</p>` : ''}
-      <div class="grid">${products.map((p) => html`
-        <div class="card product">
-          ${productImage(p)}
-          <div class="small muted">${p.category ?? speciesLabel(p.species)} · ${speciesLabel(p.species)} · ${p.presentation}</div>
+
+      <nav class="chips" aria-label="Filtrar por mascota">${chip('', 'Todos')}${chip('perro', 'Perros')}${chip('gato', 'Gatos')}</nav>
+      <form class="filters" method="get" action="/" aria-label="Buscar y ordenar">
+        ${especie ? html`<input type="hidden" name="especie" value="${especie}">` : ''}
+        ${q ? html`<input type="hidden" name="q" value="${q}">` : ''}
+        <div><label for="categoria">Categoría</label><select id="categoria" name="categoria"><option value="">Todas</option>
+          ${categorias.map((c) => html`<option value="${c}" ${raw(c === categoria ? 'selected' : '')}>${c}</option>`)}</select></div>
+        <div><label for="orden">Ordenar por</label><select id="orden" name="orden">
+          ${(Object.keys(SORTS) as Sort[]).map((k) => html`<option value="${k}" ${raw(k === orden ? 'selected' : '')}>${SORTS[k]}</option>`)}</select></div>
+        <div><button class="secondary block">Aplicar</button></div>
+      </form>
+      <p class="small muted" role="status">${q ? html`Resultados para “${q}” · ` : ''}${products.length} ${products.length === 1 ? 'producto' : 'productos'}${filtered ? html` · <a href="/">Quitar filtros</a>` : ''}</p>
+
+      ${products.length === 0 ? html`<div class="card empty"><h2>No encontramos productos con esos filtros</h2><p class="muted">Probá con otra palabra o quitá algún filtro.</p><p><a class="btn secondary" href="/">Ver todo el catálogo</a></p></div>` : html`
+      <ul class="grid" style="list-style:none;padding:0;margin:0">${products.map((p) => {
+        const has = (stock.get(p.id) ?? 0) > 0;
+        return html`<li class="card product">
+          <a href="/producto/${p.id}" tabindex="-1" aria-hidden="true">${productImage(p)}</a>
+          <div class="meta"><span class="badge">${speciesLabel(p.species)}</span><span>${p.category ?? ''}</span></div>
           <h3><a href="/producto/${p.id}">${p.name}</a></h3>
-          <div class="price">${money(p.price_cents)}</div>
-          <form method="post" action="/carrito/agregar">
+          <div class="small muted">${p.presentation}</div>
+          <div class="price">${money(p.price_cents)}${ctx.demoMode ? html` <span class="small muted" style="font-weight:400">referencia</span>` : ''}</div>
+          ${availability(stock, p.id)}
+          <form class="buy" method="post" action="/carrito/agregar">
             <input type="hidden" name="productId" value="${p.id}">
-            <label for="q-${p.id}">Cantidad</label>
-            <input id="q-${p.id}" type="number" name="quantity" min="1" max="99" value="1">
-            <p><button>Agregar al carrito</button></p>
+            <div><label class="sr-only" for="q-${p.id}">Cantidad de ${p.name}</label><input id="q-${p.id}" type="number" name="quantity" min="1" max="99" value="1" inputmode="numeric" ${raw(has ? '' : 'disabled')}></div>
+            <button ${raw(has ? '' : 'disabled')} aria-label="Agregar ${p.name} al carrito">${has ? 'Agregar al carrito' : 'Sin stock'}</button>
           </form>
-        </div>`)}
-      </div>`));
+        </li>`;
+      })}</ul>`}`, { query: q }));
   });
 
   r.get('/producto/:id', (req, res) => {
     const p = get<any>(ctx.db, 'SELECT * FROM products WHERE id = ? AND active = 1', req.params.id);
-    if (!p) return res.status(404).send(page(req, 'No encontrado', html`<h1>Producto no encontrado</h1>`));
+    if (!p) return res.status(404).send(page(req, 'No encontrado', html`<h1>Producto no encontrado</h1><p><a href="/">Volver al catálogo</a></p>`));
+    const stock = networkStock();
+    const has = (stock.get(p.id) ?? 0) > 0;
     res.send(page(req, p.name, html`
-      <p><a href="/">← Catálogo</a></p>
-      <div class="card">
-        ${productImage(p, true)}
-        <h1>${p.name}</h1>
-        <p>${p.description}</p>
-        <table><tr><th>Presentación</th><td>${p.presentation}</td></tr>
-        <tr><th>Código</th><td>${p.sku}</td></tr>
-        ${p.category ? html`<tr><th>Categoría</th><td>${p.category} · ${speciesLabel(p.species)}</td></tr>` : ''}
-        ${p.source_url ? html`<tr><th>Ficha del fabricante</th><td><a href="${p.source_url}" rel="noopener" target="_blank">cancat.com.ar</a></td></tr>` : ''}
-        <tr><th>Precio</th><td class="price">${money(p.price_cents)} <span class="small muted">IVA incluido. El costo de envío se informa antes de pagar.</span></td></tr>
-        <tr><th>Garantía</th><td>${p.warranty}</td></tr></table>
-        <form method="post" action="/carrito/agregar"><input type="hidden" name="productId" value="${p.id}">
-          <label for="q">Cantidad</label><input id="q" type="number" name="quantity" min="1" max="99" value="1">
-          <p><button>Agregar al carrito</button></p></form>
+      <p><a href="/">← Volver al catálogo</a></p>
+      <div class="two" style="align-items:start">
+        <div class="card">${productImage(p, true)}</div>
+        <div class="stack">
+          <div class="meta small muted"><span class="badge">${speciesLabel(p.species)}</span> ${p.category ?? ''}</div>
+          <h1 style="margin-top:0">${p.name}</h1>
+          <p>${p.description}</p>
+          <div class="price" style="font-size:28px">${money(p.price_cents)}</div>
+          <p class="small muted" style="margin-top:0">IVA incluido.${ctx.demoMode ? ' Precio de referencia para la demo.' : ''} El costo de envío o retiro se informa antes de cerrar el pedido.</p>
+          ${availability(stock, p.id)}
+          <form method="post" action="/carrito/agregar" class="row" style="align-items:end">
+            <input type="hidden" name="productId" value="${p.id}">
+            <div style="width:100px"><label for="q" style="margin-top:0">Cantidad</label><input id="q" type="number" name="quantity" min="1" max="99" value="1" inputmode="numeric" ${raw(has ? '' : 'disabled')}></div>
+            <button ${raw(has ? '' : 'disabled')}>${has ? 'Agregar al carrito' : 'Sin stock en la red'}</button>
+          </form>
+          <dl class="kv card">
+            <dt>Presentación</dt><dd>${p.presentation}</dd>
+            <dt>Código</dt><dd>${p.sku}</dd>
+            <dt>Garantía</dt><dd>${p.warranty}</dd>
+            ${p.source_url ? html`<dt>Ficha del fabricante</dt><dd><a href="${p.source_url}" rel="noopener" target="_blank">cancat.com.ar</a></dd>` : ''}
+          </dl>
+        </div>
       </div>`));
   });
+
+  // ---------- Paso 1: carrito ----------
 
   r.post('/carrito/agregar', (req, res) => {
     const id = ensureCart(ctx, cookies(req).cart);
     setCookie(res, 'cart', id);
+    const productId = String(req.body.productId);
     try {
-      setCartItem(ctx, id, String(req.body.productId), Number(req.body.quantity) || 1, true);
+      setCartItem(ctx, id, productId, Number(req.body.quantity) || 1, true);
     } catch {
-      return res.status(400).send(page(req, 'Error', html`<p>Producto inválido.</p>`));
+      return res.status(400).send(page(req, 'Error', html`<h1>No pudimos agregar el producto</h1><p><a href="/">Volver al catálogo</a></p>`));
     }
-    res.redirect(303, '/carrito');
+    res.redirect(303, `/carrito?agregado=${encodeURIComponent(productId)}`);
   });
 
   r.post('/carrito/actualizar', (req, res) => {
     const id = cookies(req).cart;
     if (id) {
       try {
-        setCartItem(ctx, id, String(req.body.productId), Number(req.body.quantity));
+        setCartItem(ctx, id, String(req.body.productId), req.body.remove === '1' ? 0 : Number(req.body.quantity));
       } catch { /* producto inválido: se ignora */ }
     }
     res.redirect(303, '/carrito');
   });
 
+  const cartSummary = (cart: ReturnType<typeof getCart>, title = 'Tu pedido') => html`<div class="card summary" aria-label="Resumen del carrito">
+    <h2>${title}</h2>
+    <ul>${cart.items.map((i: any) => html`<li><span>${i.quantity} × ${i.name}<br><span class="small muted">${i.presentation}</span></span><span>${money(i.line_cents)}</span></li>`)}</ul>
+    <div class="total"><span>Subtotal</span><span>${money(cart.subtotal)}</span></div>
+    <p class="small muted">El costo de envío o retiro y el plazo dependen del comercio que tome el pedido. Los ves antes del último paso.</p>
+  </div>`;
+
   r.get('/carrito', (req, res) => {
     const cart = getCart(ctx, cookies(req).cart);
+    const added = req.query.agregado ? get<any>(ctx.db, 'SELECT name FROM products WHERE id = ?', String(req.query.agregado)) : undefined;
     res.send(page(req, 'Carrito', html`
+      ${steps(1)}
       <h1>Carrito</h1>
-      ${cart.items.length === 0 ? html`<p>Tu carrito está vacío. <a href="/">Ver catálogo</a></p>` : html`
-      <div class="tablewrap"><table><thead><tr><th>Producto</th><th>Precio unitario</th><th>Cantidad</th><th>Subtotal</th></tr></thead><tbody>
-      ${cart.items.map((i: any) => html`<tr><td>${i.name}<br><span class="small muted">${i.presentation}</span></td><td>${money(i.price_cents)}</td>
-        <td><form method="post" action="/carrito/actualizar" style="display:flex;gap:6px"><input type="hidden" name="productId" value="${i.id}">
-        <input aria-label="Cantidad" type="number" name="quantity" min="0" max="99" value="${i.quantity}" style="width:80px"><button class="secondary">Actualizar</button></form></td>
-        <td>${money(i.line_cents)}</td></tr>`)}
-      </tbody></table></div>
-      <p class="price">Subtotal: ${money(cart.subtotal)}</p>
-      <p class="muted small">El costo y el plazo de entrega dependen del comercio que tome tu pedido y se informan antes de pagar.</p>
-      <p><a class="btn" href="/checkout">Continuar</a></p>`}`));
+      ${added ? html`<p class="success" role="status">✓ Agregaste <strong>${added.name}</strong> al carrito.</p>` : ''}
+      ${cart.items.length === 0 ? html`<div class="card empty"><h2>Tu carrito está vacío</h2><p class="muted">Agregá productos desde el catálogo para empezar.</p><p><a class="btn" href="/">Ver catálogo</a></p></div>` : html`
+      <div class="checkout">
+        <div class="card"><ul class="lines">
+        ${cart.items.map((i: any) => html`<li><div><strong>${i.name}</strong><br><span class="small muted">${i.presentation} · ${money(i.price_cents)} c/u</span>
+          <form method="post" action="/carrito/actualizar" class="row">
+            <input type="hidden" name="productId" value="${i.id}">
+            <label class="sr-only" for="cq-${i.id}">Cantidad de ${i.name}</label>
+            <input id="cq-${i.id}" type="number" name="quantity" min="0" max="99" value="${i.quantity}" inputmode="numeric" style="width:84px">
+            <button class="secondary">Actualizar</button>
+            <button class="link" name="remove" value="1" aria-label="Quitar ${i.name} del carrito">Quitar</button>
+          </form></div><strong>${money(i.line_cents)}</strong></li>`)}
+        </ul>
+        <p><a href="/">← Seguir comprando</a></p></div>
+        <aside>${cartSummary(cart, 'Resumen')}<p><a class="btn block" href="/checkout">Continuar a entrega</a></p></aside>
+      </div>`}`));
   });
+
+  // ---------- Paso 2: entrega (solo CP y modalidad) ----------
 
   const checkoutForm = (req: Request, values: any = {}, errors?: string[]) => {
     const cart = getCart(ctx, cookies(req).cart);
-    return page(req, 'Datos de entrega', html`
-      <h1>Datos de entrega</h1>
+    const envio = values.deliveryMethod !== 'retiro';
+    return page(req, 'Entrega', html`
+      ${steps(2)}
+      <h1>¿Dónde y cómo lo recibís?</h1>
       ${errorsBox(errors)}
-      <div class="two"><form method="post" action="/checkout" class="card">
-        <label for="deliveryMethod">Modalidad</label>
-        <select id="deliveryMethod" name="deliveryMethod">
-          <option value="envio" ${raw(values.deliveryMethod !== 'retiro' ? 'selected' : '')}>Envío a domicilio</option>
-          <option value="retiro" ${raw(values.deliveryMethod === 'retiro' ? 'selected' : '')}>Retiro en el comercio</option>
-        </select>
-        <label for="postalCode">Código postal</label><input id="postalCode" name="postalCode" required value="${values.postalCode ?? ''}" autocomplete="postal-code">
-        <label for="streetAddress">Domicilio de entrega (calle, número, piso, depto.)</label><input id="streetAddress" name="streetAddress" value="${values.streetAddress ?? ''}" autocomplete="street-address">
-        <label for="addressNotes">Indicaciones para la entrega (opcional)</label><input id="addressNotes" name="addressNotes" value="${values.addressNotes ?? ''}">
-        <label for="fullName">Nombre y apellido</label><input id="fullName" name="fullName" required value="${values.fullName ?? ''}" autocomplete="name">
-        <label for="email">Correo electrónico</label><input id="email" name="email" type="email" required value="${values.email ?? ''}" autocomplete="email">
-        <label for="phone">Teléfono</label><input id="phone" name="phone" required value="${values.phone ?? ''}" autocomplete="tel">
-        <label for="documentNumber">DNI o CUIT (opcional, para la factura)</label><input id="documentNumber" name="documentNumber" value="${values.documentNumber ?? ''}">
-        <label for="couponCode">Código de descuento (opcional)</label><input id="couponCode" name="couponCode" value="${values.couponCode ?? ''}" placeholder="Ej.: El Cantón">
-        <label class="inline"><input type="checkbox" name="privacyAcknowledged" value="1" ${raw(values.privacyAcknowledged ? 'checked' : '')}>
-          <span>Leí el <a href="/legales/privacidad" target="_blank">aviso de privacidad</a>. Entiendo que mis datos se comparten solo con el comercio que acepte vender mi pedido, para venderlo, facturarlo y entregarlo.</span></label>
-        <label class="inline"><input type="checkbox" name="marketingConsent" value="1" ${raw(values.marketingConsent ? 'checked' : '')}>
-          <span>(Opcional) Acepto que el comercio vendedor me envíe promociones propias. Puedo retirar este consentimiento cuando quiera. No es necesario para comprar.</span></label>
-        <p><button>Buscar disponibilidad</button></p>
-        <p class="small muted">Todavía no se cobra nada. Primero confirmamos qué comercio puede venderte y entregarte el pedido, y te mostramos sus datos y el precio final.</p>
-      </form>
-      <div class="card"><h2>Tu pedido</h2>${cart.items.map((i: any) => html`<p>${i.quantity} × ${i.name} (${i.presentation})<br><strong>${money(i.line_cents)}</strong></p>`)}
-      <p class="price">Subtotal ${money(cart.subtotal)}</p></div></div>`);
+      <div class="checkout">
+        <form method="post" action="/checkout" class="card" novalidate>
+          <fieldset><legend>Modalidad</legend><div class="choices">
+            <label class="choice"><input type="radio" name="deliveryMethod" value="envio" ${raw(envio ? 'checked' : '')}><span><strong>Envío a domicilio</strong><span class="small muted">El comercio te lo lleva o lo despacha.</span></span></label>
+            <label class="choice"><input type="radio" name="deliveryMethod" value="retiro" ${raw(!envio ? 'checked' : '')}><span><strong>Retiro en el comercio</strong><span class="small muted">Lo retirás en el local que tome el pedido.</span></span></label>
+          </div></fieldset>
+          <label for="postalCode">Código postal</label>
+          <input id="postalCode" name="postalCode" required value="${values.postalCode ?? ''}" autocomplete="postal-code" inputmode="text" aria-describedby="pc-hint" style="max-width:220px">
+          <p class="hint" id="pc-hint">Con el código postal buscamos un comercio que cubra tu zona.</p>
+          <details style="margin-top:14px" ${raw(values.couponCode ? 'open' : '')}><summary>Tengo un código de descuento</summary>
+            <label for="couponCode">Código de descuento (opcional)</label><input id="couponCode" name="couponCode" value="${values.couponCode ?? ''}" placeholder="Ej.: El Cantón" style="max-width:320px">
+          </details>
+          <p style="margin-top:20px"><button>Buscar comercio disponible</button></p>
+          <p class="small muted">Todavía no te pedimos datos personales ni se cobra nada. Los comercios consultados solo ven productos, cantidades, código postal y modalidad. Tus datos te los pedimos cuando un comercio acepte, y solo los recibe ese comercio.</p>
+        </form>
+        <aside>${cartSummary(cart)}<p><a href="/carrito">Editar carrito</a></p></aside>
+      </div>`);
   };
 
   r.get('/checkout', (req, res) => {
@@ -138,12 +235,9 @@ export function storeRoutes(ctx: Ctx): Router {
   r.post('/checkout', async (req, res, next) => {
     const b = req.body;
     const input = {
-      fullName: String(b.fullName ?? ''), email: String(b.email ?? ''), phone: String(b.phone ?? ''),
-      documentNumber: String(b.documentNumber ?? ''), postalCode: String(b.postalCode ?? ''),
-      streetAddress: String(b.streetAddress ?? ''), addressNotes: String(b.addressNotes ?? ''),
+      postalCode: String(b.postalCode ?? ''),
       deliveryMethod: b.deliveryMethod === 'retiro' ? 'retiro' as const : 'envio' as const,
       couponCode: String(b.couponCode ?? ''),
-      marketingConsent: b.marketingConsent === '1', privacyAcknowledged: b.privacyAcknowledged === '1',
     };
     try {
       const cartId = cookies(req).cart;
@@ -155,6 +249,8 @@ export function storeRoutes(ctx: Ctx): Router {
       next(e);
     }
   });
+
+  // ---------- Pasos 3 y 4: revisión con vendedor, datos y cierre ----------
 
   const loadOrder = (req: Request, res: Response) => {
     const token = String(req.query.t ?? req.body?.t ?? '');
@@ -169,18 +265,27 @@ export function storeRoutes(ctx: Ctx): Router {
   r.get('/pedido/:code', (req, res) => {
     const l = loadOrder(req, res);
     if (!l) return;
-    res.send(orderPage(req, l.o.id, l.token, req.query.msg ? [String(req.query.msg)] : undefined));
+    res.send(orderPage(req, l.o.id, l.token, { errors: req.query.msg ? [String(req.query.msg)] : undefined, notice: req.query.aviso ? String(req.query.aviso) : undefined }));
+  });
+
+  const buyerFrom = (b: any): BuyerInput => ({
+    fullName: String(b.fullName ?? ''), email: String(b.email ?? ''), phone: String(b.phone ?? ''),
+    documentNumber: String(b.documentNumber ?? ''), streetAddress: String(b.streetAddress ?? ''), addressNotes: String(b.addressNotes ?? ''),
+    marketingConsent: b.marketingConsent === '1', privacyAcknowledged: b.privacyAcknowledged === '1',
   });
 
   r.post('/pedido/:code/pagar', async (req, res, next) => {
     const l = loadOrder(req, res);
     if (!l) return;
+    const buyer = buyerFrom(req.body);
+    const terms = req.body.termsAccepted === '1';
     try {
-      const out = await payAndConfirm(ctx, l.o.id, req.body.termsAccepted === '1');
-      const q = out.ok ? '' : `&msg=${encodeURIComponent(out.message)}`;
-      res.redirect(303, `/pedido/${l.o.public_code}?t=${l.token}${q}`);
+      const out = await payAndConfirm(ctx, l.o.id, terms, buyer);
+      if (out.ok) return res.redirect(303, `/pedido/${l.o.public_code}?t=${l.token}`);
+      return res.status(200).send(orderPage(req, l.o.id, l.token, { errors: [out.message], values: { ...buyer, termsAccepted: terms } }));
     } catch (e) {
-      if (e instanceof PaymentFlowError) return res.redirect(303, `/pedido/${l.o.public_code}?t=${l.token}&msg=${encodeURIComponent(e.message)}`);
+      if (e instanceof ValidationError) return res.status(400).send(orderPage(req, l.o.id, l.token, { errors: e.errors, values: { ...buyer, termsAccepted: terms } }));
+      if (e instanceof PaymentFlowError) return res.status(400).send(orderPage(req, l.o.id, l.token, { errors: [e.message], values: { ...buyer, termsAccepted: terms } }));
       next(e);
     }
   });
@@ -196,96 +301,164 @@ export function storeRoutes(ctx: Ctx): Router {
     }
   });
 
-  function orderPage(req: Request, orderId: string, token: string, errors?: string[]) {
-    const { order, items, buyer, seller, invoice } = customerOrderView(ctx, orderId);
-    const itemsTable = html`<div class="tablewrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Precio unitario</th><th>Subtotal</th></tr></thead><tbody>
-      ${items.map((i: any) => html`<tr><td>${i.name_snapshot}<br><span class="small muted">${i.presentation_snapshot}</span></td><td>${i.quantity}</td><td>${money(i.unit_price_cents)}</td><td>${money(i.unit_price_cents * i.quantity)}</td></tr>`)}
-      </tbody></table></div>`;
-    const sellerBox = seller ? html`<div class="card"><h2>Vendedor</h2>
-      ${seller.is_demo ? html`<p class="warn small"><strong>Comercio ficticio de demostración.</strong></p>` : ''}
-      <p><strong>${seller.legal_name}</strong> (${seller.trade_name})<br>CUIT: ${seller.cuit} · ${seller.iva_condition}<br>Domicilio: ${seller.legal_address}<br>
-      Contacto: ${seller.contact_email} · ${seller.contact_phone}</p>
-      <p class="small muted">${seller.legal_name} es quien te vende, factura y entrega este pedido. CanCat opera la tienda y recibe tus consultas y reclamos en <a href="/ayuda">Atención al cliente</a>.</p></div>` : '';
-    const header = html`<p class="muted">Pedido <strong>${order.public_code}</strong> · ${STATUS_LABEL[order.status as keyof typeof STATUS_LABEL]}</p>`;
-    const S = ORDER_STATUS;
+  r.post('/pedido/:code/avisarme', (req, res) => {
+    const l = loadOrder(req, res);
+    if (!l) return;
+    const out = requestAlternativeNotice(ctx, l.o.id, String(req.body.email ?? ''));
+    const q = out.ok ? `&aviso=${encodeURIComponent('Listo: si aparece una alternativa te enviamos un único correo.')}` : `&msg=${encodeURIComponent(out.message)}`;
+    res.redirect(303, `/pedido/${l.o.public_code}?t=${l.token}${q}`);
+  });
 
+  function orderPage(req: Request, orderId: string, token: string, opts: { errors?: string[]; values?: any; notice?: string } = {}) {
+    const { order, items, buyer, seller, invoice } = customerOrderView(ctx, orderId);
+    const S = ORDER_STATUS;
+    const errors = opts.errors;
+    const values = opts.values ?? (buyer ? {
+      fullName: buyer.full_name, email: buyer.email, phone: buyer.phone, documentNumber: buyer.document_number ?? '',
+      streetAddress: buyer.street_address ?? '', addressNotes: buyer.address_notes ?? '', marketingConsent: !!buyer.marketing_consent, privacyAcknowledged: true,
+    } : {});
+    const envio = order.delivery_method === 'envio';
+    const isDemoGateway = ctx.payments.mode === 'demo_simulation';
+    const ref = html`<p class="small muted">Pedido <strong>${order.public_code}</strong> · ${envio ? 'Envío a domicilio' : 'Retiro en el comercio'} · CP ${order.postal_code}${order.locality ? ` (${order.locality})` : ''}</p>`;
+
+    const itemList = html`<ul class="lines">${items.map((i: any) => html`<li><span>${i.quantity} × ${i.name_snapshot}<br><span class="small muted">${i.presentation_snapshot} · ${money(i.unit_price_cents)} c/u</span></span><span>${money(i.unit_price_cents * i.quantity)}</span></li>`)}</ul>`;
+    const priceLines = (label = 'Precio final') => html`<ul class="lines">
+      <li><span>Productos</span><span>${money(order.subtotal_cents)}</span></li>
+      ${order.discount_cents ? html`<li><span>Descuento cupón ${order.coupon_code}</span><span>-${money(order.discount_cents)}</span></li>` : ''}
+      ${order.shipping_cents !== null ? html`<li><span>${envio ? 'Envío' : 'Retiro en el comercio'}</span><span>${money(order.shipping_cents)}</span></li>` : ''}
+      <li class="total"><span>${label}</span><span>${money(order.total_cents ?? order.subtotal_cents - order.discount_cents)}</span></li></ul>`;
+    const sellerCard = seller ? html`<section class="card" aria-labelledby="vendedor"><h2 id="vendedor">Quién te vende</h2>
+      ${seller.is_demo ? html`<p><span class="badge sim">Comercio ficticio de demostración</span></p>` : ''}
+      <dl class="kv">
+        <dt>Razón social</dt><dd>${seller.legal_name}</dd><dt>Nombre comercial</dt><dd>${seller.trade_name}</dd>
+        <dt>CUIT</dt><dd>${seller.cuit}</dd><dt>Condición IVA</dt><dd>${seller.iva_condition}</dd>
+        <dt>Domicilio</dt><dd>${seller.legal_address}</dd><dt>Contacto</dt><dd>${seller.contact_email} · ${seller.contact_phone}</dd>
+      </dl>
+      <p class="small muted">${seller.trade_name} vende, factura y ${envio ? 'entrega' : 'prepara para retiro'} este pedido. CanCat opera la tienda y atiende tus consultas y reclamos.</p></section>` : '';
+    const supportLine = html`<p class="small">¿Dudas? <a href="/ayuda?pedido=${order.public_code}">Atención al cliente CanCat</a></p>`;
+    const secondaryLinks = html`<p class="row small"><a class="btn secondary" href="/ayuda?pedido=${order.public_code}">Consultas o reclamos</a><a class="link-quiet" href="/arrepentimiento?pedido=${order.public_code}">Botón de arrepentimiento</a></p>`;
+
+    // Paso 3a: buscando comercio.
     if (order.status === S.BUSCANDO_COMERCIO || order.status === S.RECIBIDO) {
-      return page(req, 'Confirmando disponibilidad', html`${header}
-        <h1>Estamos confirmando disponibilidad</h1>
-        <p>Estamos verificando con un comercio de nuestra red cercano a tu domicilio que tenga los productos y pueda entregarlos. Esta página se actualiza sola.</p>
-        <p class="muted">Todavía no se cobró nada. Cuando un comercio confirme, vas a ver sus datos, el precio final y el plazo de entrega antes de pagar.</p>
-        ${itemsTable}
-        <form method="post" action="/pedido/${order.public_code}/cancelar"><input type="hidden" name="t" value="${token}"><p><button class="secondary">Cancelar pedido</button></p></form>
-        ${ctx.demoMode ? html`<div class="card small"><strong>Panel de demo:</strong> para simular la respuesta de los comercios entrá al <a href="/comercio" target="_blank">portal de comercios</a>. Este recuadro no existe fuera de la demo.</div>` : ''}`,
+      return page(req, 'Buscando comercio', html`${steps(3)}${ref}
+        <div class="checkout"><div class="stack">
+          <div class="card status" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><div>
+            <h1 style="margin-top:0">Estamos buscando un comercio para tu pedido</h1>
+            <p>Consultamos a un pet shop o comercio de nuestra red que cubra tu zona y tenga los productos. Esta página se actualiza sola.</p>
+            <p class="small muted">No se cobró nada y todavía no te pedimos datos personales. Cuando un comercio acepte vas a ver quién es, el precio final y el plazo.</p></div></div>
+          <p class="small">Guardá el enlace de esta página para volver a tu pedido.</p>
+          <form method="post" action="/pedido/${order.public_code}/cancelar"><input type="hidden" name="t" value="${token}"><button class="secondary">Cancelar pedido</button></form>
+          ${ctx.demoMode ? html`<div class="notice small"><strong>Demo:</strong> para responder como comercio cambiá a la vista <a href="/comercio" data-mode="comercio">Comercio</a> y aceptá o rechazá el pedido. Este recuadro no existe fuera de la demo.</div>` : ''}
+        </div>
+        <aside><div class="card summary"><h2>Tu pedido</h2>${itemList}${priceLines('Subtotal')}</div></aside></div>`,
         { refreshSeconds: 5 });
     }
 
+    // Paso 3b: un comercio aceptó. Revisión completa + datos personales recién ahora.
     if (order.status === S.ACEPTADO_POR_COMERCIO) {
-      return page(req, 'Revisá y confirmá tu compra', html`${header}
-        <h1>Revisá y confirmá tu compra</h1>
+      const submitLabel = isDemoGateway ? 'Completar demo (no es una compra)' : ctx.payments.mode === 'processor' ? `Confirmar compra y pagar ${money(order.total_cents)}` : 'Confirmar pedido';
+      return page(req, 'Revisá tu pedido', html`${steps(3)}${ref}
+        <h1>Un comercio aceptó tu pedido</h1>
+        <p class="muted" style="margin-top:0">Revisá quién te vende y las condiciones, y completá tus datos para ${envio ? 'la entrega' : 'el retiro'}.</p>
         ${errorsBox(errors)}
-        <div class="two">${sellerBox}
-        <div class="card"><h2>Entrega</h2><p>${order.delivery_estimate}</p>
-          ${order.delivery_method === 'envio' ? html`<p>Domicilio: ${buyer.street_address}, CP ${order.postal_code}</p>` : ''}
-          <p class="small muted">Reservamos el stock hasta: ${fmtDate(order.reservation_expires_at)}</p></div></div>
-        <h2>Productos</h2>${itemsTable}
-        <div class="card"><table>
-          <tr><th>Subtotal productos</th><td>${money(order.subtotal_cents)}</td></tr>
-          ${order.discount_cents ? html`<tr><th>Descuento cupón ${order.coupon_code}</th><td>-${money(order.discount_cents)}</td></tr>` : ''}
-          <tr><th>${order.delivery_method === 'envio' ? 'Costo de envío' : 'Retiro en el comercio'}</th><td>${money(order.shipping_cents)}</td></tr>
-          <tr><th>Precio final</th><td class="price">${money(order.total_cents)}</td></tr></table>
-          <p class="small muted">Precios en pesos, IVA incluido. No hay otros cargos de CanCat.</p></div>
-        <div class="card"><h2>Pago</h2><p>${STORE_CONFIG.paymentMethodsDescription}</p><p><strong>${ctx.payments.customerNotice}</strong></p></div>
-        <div class="card"><h2>Condiciones</h2><ul>
-          <li>Garantía: ${items.length ? 'según cada producto (ver detalle); garantía legal de la Ley 24.240 cuando corresponda.' : ''}</li>
-          <li>Cambios y devoluciones: ver <a href="/legales/cambios-y-devoluciones" target="_blank">política de envíos, cambios y devoluciones</a>.</li>
-          <li>Podés revocar la compra dentro de los ${STORE_CONFIG.withdrawalDays} días corridos desde la entrega o la compra (lo último) con el <a href="/arrepentimiento" target="_blank">botón de arrepentimiento</a>.</li>
-          <li>Factura: la emite el vendedor a tu nombre.</li>
-          <li>Consultas y reclamos: <a href="/ayuda" target="_blank">Atención al cliente CanCat</a>.</li></ul></div>
-        <form method="post" action="/pedido/${order.public_code}/pagar" class="card">
-          <input type="hidden" name="t" value="${token}">
-          <label class="inline"><input type="checkbox" name="termsAccepted" value="1" required>
-            <span>Revisé los datos del vendedor, el precio final y las condiciones, y acepto los <a href="/legales/terminos" target="_blank">términos de la compra</a>.</span></label>
-          <p><button>Confirmar compra y pagar ${money(order.total_cents)}</button></p>
-        </form>
-        <form method="post" action="/pedido/${order.public_code}/cancelar"><input type="hidden" name="t" value="${token}"><p><button class="secondary">No quiero continuar</button></p></form>`);
+        <div class="checkout"><div class="stack">
+          ${sellerCard}
+          <section class="card" aria-labelledby="entrega"><h2 id="entrega">${envio ? 'Envío a domicilio' : 'Retiro en el comercio'}</h2>
+            <p>${order.delivery_estimate}</p>
+            ${!envio && seller?.pickup_address ? html`<p>Dirección de retiro: ${seller.pickup_address}</p>` : ''}
+            <p class="small muted">El comercio reservó el stock hasta ${fmtDate(order.reservation_expires_at)}.${ctx.demoMode ? ' (Reserva de demostración.)' : ''}</p></section>
+          <section class="card" aria-labelledby="condiciones"><h2 id="condiciones">Pago y condiciones</h2>
+            <dl class="kv">
+              <dt>Medios de pago</dt><dd>${STORE_CONFIG.paymentMethodsDescription}<br><strong>${ctx.payments.customerNotice}</strong></dd>
+              <dt>Factura</dt><dd>La emite ${seller?.legal_name ?? 'el vendedor'} a tu nombre${isDemoGateway ? ' (en la demo no corresponde factura)' : ''}.</dd>
+              <dt>Garantía</dt><dd>Según cada producto; garantía legal de la Ley 24.240 cuando corresponda.</dd>
+              <dt>Cambios y devoluciones</dt><dd><a href="/legales/cambios-y-devoluciones" target="_blank">Política de envíos, cambios y devoluciones</a></dd>
+              <dt>Arrepentimiento</dt><dd>${STORE_CONFIG.withdrawalDays} días corridos desde la entrega o la compra, lo último. <a href="/arrepentimiento" target="_blank">Botón de arrepentimiento</a></dd>
+              <dt>Atención</dt><dd><a href="/ayuda" target="_blank">Atención al cliente CanCat</a> · ${cfg(STORE_CONFIG.support.email)}</dd>
+            </dl></section>
+
+          <form method="post" action="/pedido/${order.public_code}/pagar" class="card" novalidate>
+            <input type="hidden" name="t" value="${token}">
+            <h2 style="margin-top:0">Tus datos para ${envio ? 'la entrega' : 'el retiro'}</h2>
+            <p class="small muted">Solo los recibe ${seller?.trade_name ?? 'el comercio que aceptó'}, para vender, facturar y ${envio ? 'entregar' : 'preparar el retiro de'} este pedido.</p>
+            <div class="two">
+              <div><label for="fullName">Nombre y apellido</label><input id="fullName" name="fullName" required autocomplete="name" value="${values.fullName ?? ''}"></div>
+              <div><label for="phone">Teléfono</label><input id="phone" name="phone" type="tel" required autocomplete="tel" value="${values.phone ?? ''}"></div>
+            </div>
+            <label for="email">Correo electrónico</label><input id="email" name="email" type="email" required autocomplete="email" value="${values.email ?? ''}">
+            ${envio ? html`<label for="streetAddress">Domicilio de entrega (calle, número, piso, depto.)</label><input id="streetAddress" name="streetAddress" required autocomplete="street-address" value="${values.streetAddress ?? ''}">
+            <p class="hint">Código postal ${order.postal_code}.</p>
+            <label for="addressNotes">Indicaciones para la entrega (opcional)</label><input id="addressNotes" name="addressNotes" value="${values.addressNotes ?? ''}">` : ''}
+            <label for="documentNumber">DNI o CUIT (opcional, para la factura)</label><input id="documentNumber" name="documentNumber" value="${values.documentNumber ?? ''}" inputmode="numeric" style="max-width:260px">
+            <label class="inline"><input type="checkbox" name="privacyAcknowledged" value="1" required ${raw(values.privacyAcknowledged ? 'checked' : '')}>
+              <span>Leí el <a href="/legales/privacidad" target="_blank">aviso de privacidad</a>. Mis datos se comparten solo con el comercio que aceptó el pedido, para venderlo, facturarlo y ${envio ? 'entregarlo' : 'prepararlo'}.</span></label>
+            <label class="inline"><input type="checkbox" name="marketingConsent" value="1" ${raw(values.marketingConsent ? 'checked' : '')}>
+              <span>(Opcional) Acepto que el comercio vendedor me envíe promociones propias. No hace falta para comprar y puedo retirarlo cuando quiera.</span></label>
+            <label class="inline"><input type="checkbox" name="termsAccepted" value="1" required ${raw(values.termsAccepted ? 'checked' : '')}>
+              <span>Revisé los datos del vendedor, el precio final y las condiciones, y acepto los <a href="/legales/terminos" target="_blank">términos</a>.</span></label>
+            ${isDemoGateway ? html`<p class="notice small">Esto es una demo: al continuar no se hace ninguna compra, no se cobra, no se descuenta stock y no se emite factura.</p>` : ''}
+            <p><button class="block">${submitLabel}</button></p>
+          </form>
+          <form method="post" action="/pedido/${order.public_code}/cancelar"><input type="hidden" name="t" value="${token}"><button class="secondary">No quiero continuar</button></form>
+        </div>
+        <aside><div class="card summary"><h2>Resumen</h2>${itemList}${priceLines()}<p class="small muted">Precios en pesos, IVA incluido. CanCat no suma otros cargos.</p></div>${supportLine}</aside></div>`);
     }
 
+    // No concretado.
     if (order.status === S.CANCELADO) {
-      const why = order.cancel_reason === 'sin_comercio_disponible'
-        ? 'No encontramos un comercio de nuestra red que pueda vender y entregar este pedido en tu zona en este momento.'
-        : order.cancel_reason === 'reserva_vencida_sin_pago' ? 'Venció el tiempo para confirmar la compra.' : 'El pedido fue cancelado.';
-      return page(req, 'Pedido no concretado', html`${header}<h1>El pedido no se concretó</h1><p>${why}</p>
-        ${order.payment_status === 'no_iniciado' || order.payment_status === 'integracion_pendiente' || order.payment_status === 'rechazado'
-          ? html`<p>No se realizó ningún cargo.</p>`
-          : html`<p>Estado del pago: ${order.payment_status}. Si hubo un cargo, lo gestionamos y te contactamos.</p>`}
-        <p><a class="btn" href="/">Volver al catálogo</a></p>`);
+      const noMerchant = order.cancel_reason === 'sin_comercio_disponible';
+      const why = noMerchant
+        ? 'Ningún comercio de nuestra red pudo tomar este pedido en tu zona en este momento.'
+        : order.cancel_reason === 'reserva_vencida_sin_pago' ? 'Venció el tiempo para completar el pedido y el comercio liberó la reserva.' : 'El pedido fue cancelado.';
+      const noCharge = ['no_iniciado', 'integracion_pendiente', 'rechazado', 'simulacion_demo'].includes(order.payment_status);
+      const req2 = noMerchant ? alternativeNoticeRequest(ctx, orderId) : undefined;
+      return page(req, 'Pedido no concretado', html`${ref}
+        <h1>El pedido no se concretó</h1>
+        ${errorsBox(errors)}
+        ${opts.notice ? html`<p class="success" role="status">${opts.notice}</p>` : ''}
+        <div class="card"><p>${why}</p>
+        <p><strong>${noCharge ? 'No se realizó ningún cargo y la compra no se confirmó.' : html`Estado del pago: ${order.payment_status}. Si hubo un cargo, lo gestionamos y te contactamos.`}</strong></p></div>
+        ${noMerchant ? html`<section class="card" aria-labelledby="aviso" style="margin-top:16px"><h2 id="aviso">¿Querés que te avisemos?</h2>
+          ${alternativeNoticeAvailable(ctx)
+            ? req2 ? html`<p>Ya registramos tu pedido de aviso. Te enviamos un único correo si aparece una alternativa.</p>`
+              : html`<p>Opcional: dejá un correo y te enviamos <strong>un único aviso</strong> si aparece un comercio con disponibilidad. No se comparte con comercios.</p>
+                <form method="post" action="/pedido/${order.public_code}/avisarme" class="row" style="align-items:end"><input type="hidden" name="t" value="${token}">
+                <div style="flex:1;min-width:220px"><label for="notifyEmail" style="margin-top:0">Correo (opcional)</label><input id="notifyEmail" name="email" type="email" autocomplete="email"></div><button class="secondary">Avisarme</button></form>`
+            : html`<p class="muted">El aviso por correo <strong>no está disponible</strong> todavía: la tienda no tiene un servicio de correo verificado, así que no te pedimos tu correo. Podés volver a intentarlo más tarde.</p>`}
+        </section>` : ''}
+        <p class="row" style="margin-top:16px"><a class="btn" href="/">Volver al catálogo</a><a class="btn secondary" href="/ayuda">Atención al cliente</a></p>`);
     }
 
-    // Recorrido de la demo: nunca se presenta como compra.
+    // Paso 4 en la demo: nunca se presenta como compra.
     if (order.is_simulation) {
-      const sim = (label: string) => html`${label} <span class="badge">simulado</span>`;
-      return page(req, 'Demo completada', html`${header}
+      return page(req, 'Demo completada', html`${steps(4)}${ref}
         <h1>Demo completada: esto no es una compra</h1>
         <div class="notice"><strong>Recorrido de demostración.</strong> No se procesó ningún pago (no hay procesador conectado), no se descontó stock del comercio y no corresponde factura. El comercio y la entrega son ficticios.</div>
-        <p>Estado: ${order.status === S.DEMO_COMPLETADA ? 'Demo completada' : sim(STATUS_LABEL[order.status as keyof typeof STATUS_LABEL])}</p>
-        <div class="two">${sellerBox}<div class="card"><h2>Entrega ${raw('<span class="badge">simulada</span>')}</h2><p>${order.delivery_estimate}</p>
-        <h2>Factura</h2><p>No corresponde: no hubo venta.</p>
-        <h2>Pago</h2><p>No se procesó ningún pago.</p></div></div>
-        <h2>Productos</h2>${itemsTable}${order.discount_cents ? html`<p>Descuento cupón ${order.coupon_code}: -${money(order.discount_cents)}</p>` : ''}<p class="price">Total de referencia ${money(order.total_cents)} (no cobrado)</p>
-        <p><a class="btn secondary" href="/ayuda?pedido=${order.public_code}">Consultas o reclamos</a> <a class="btn secondary" href="/arrepentimiento?pedido=${order.public_code}">Arrepentimiento</a></p>`);
+        <div class="checkout" style="margin-top:16px"><div class="stack">
+          <section class="card"><h2>Estado</h2>
+            <p>${order.status === S.DEMO_COMPLETADA ? 'Demo completada' : html`${STATUS_LABEL[order.status as keyof typeof STATUS_LABEL]} <span class="badge sim">simulado</span>`}</p>
+            <dl class="kv"><dt>Pago</dt><dd>No se procesó ningún pago.</dd><dt>Factura</dt><dd>No corresponde: no hubo venta.</dd>
+            <dt>${envio ? 'Envío' : 'Retiro'}</dt><dd>${order.delivery_estimate} <span class="badge sim">simulado</span></dd></dl></section>
+          ${sellerCard}
+          ${secondaryLinks}
+        </div>
+        <aside><div class="card summary"><h2>Resumen</h2>${itemList}${priceLines('Total de referencia (no cobrado)')}</div></aside></div>`);
     }
 
-    // Confirmado (pago capturado por el procesador) y siguientes.
-    return page(req, 'Tu pedido', html`${header}
+    // Paso 4 real: solo con pago capturado por un procesador.
+    return page(req, 'Tu pedido', html`${steps(4)}${ref}
       <h1>${order.status === S.CONFIRMADO ? '¡Compra confirmada!' : STATUS_LABEL[order.status as keyof typeof STATUS_LABEL]}</h1>
-      <div class="two">${sellerBox}<div class="card"><h2>Entrega</h2><p>${order.delivery_estimate}</p>
-      <h2>Factura</h2><p>${invoice?.status === 'informada_por_comercio'
-        ? html`El vendedor informó la factura ${invoice.invoice_type} ${invoice.invoice_number} (${fmtDate(invoice.informed_at)}).`
-        : html`La emite ${seller?.legal_name}. Todavía no fue informada.`}</p>
-      <h2>Pago</h2><p>${order.payment_status === 'capturado' ? html`Acreditado por el procesador (${order.payment_provider}).` : order.payment_status}</p></div></div>
-      <h2>Productos</h2>${itemsTable}${order.discount_cents ? html`<p>Descuento cupón ${order.coupon_code}: -${money(order.discount_cents)}</p>` : ''}<p class="price">Total ${money(order.total_cents)}</p>
-      <p><a class="btn secondary" href="/ayuda?pedido=${order.public_code}">Consultas o reclamos</a> <a class="btn secondary" href="/arrepentimiento?pedido=${order.public_code}">Arrepentimiento</a></p>`);
+      <div class="checkout"><div class="stack">
+        <section class="card"><h2>Estado</h2><dl class="kv">
+          <dt>${envio ? 'Envío' : 'Retiro'}</dt><dd>${order.delivery_estimate}</dd>
+          <dt>Factura</dt><dd>${invoice?.status === 'informada_por_comercio'
+            ? html`El vendedor informó la factura ${invoice.invoice_type} ${invoice.invoice_number} (${fmtDate(invoice.informed_at)}).`
+            : html`La emite ${seller?.legal_name}. Todavía no fue informada.`}</dd>
+          <dt>Pago</dt><dd>${order.payment_status === 'capturado' ? html`Acreditado por el procesador (${order.payment_provider}).` : order.payment_status}</dd></dl></section>
+        ${sellerCard}
+        ${secondaryLinks}
+      </div>
+      <aside><div class="card summary"><h2>Resumen</h2>${itemList}${priceLines('Total')}</div></aside></div>`);
   }
 
   return r;
@@ -299,5 +472,5 @@ function speciesLabel(s: string): string {
 function productImage(p: any, large = false): Raw {
   const src = String(p.image_url ?? '');
   if (!/^(data:image\/(webp|png|jpeg);base64,|https:\/\/)/.test(src)) return raw('');
-  return html`<img class="${large ? 'product-img large' : 'product-img'}" src="${src}" alt="${p.name}" loading="lazy">`;
+  return html`<img class="${large ? 'product-img large' : 'product-img'}" src="${src}" alt="${large ? p.name : ''}" loading="lazy">`;
 }

@@ -65,7 +65,7 @@ describe('logística tercerizada', () => {
     expect(a.merchant_id).toBe('m-demo-maschwitz');
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
     expect(order(ctx, id).shipping_cents).toBeGreaterThan(0);
-    await payAndConfirm(ctx, id, true);
+    await payAndConfirm(ctx, id, true, buyer());
     expect(get<any>(ctx.db, 'SELECT status FROM shipments WHERE order_id = ?', id).status).toBe('creado');
     merchantUpdateFulfillment(ctx, a.merchant_id, id, 'enviado');
     ctx.clock.advanceMinutes(200);

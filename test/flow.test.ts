@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { setup, placeOrder, pendingAttempt, order, get, run } from './helpers.js';
+import { setup, placeOrder, pendingAttempt, order, get, run, buyer } from './helpers.js';
 import { respondToOffer, processTimeouts } from '../src/services/assignment.js';
-import { payAndConfirm, pendingOffersForMerchant, merchantOrderView, customerOrderView, merchantReportInvoice, merchantUpdateFulfillment } from '../src/services/orders.js';
+import { payAndConfirm, pendingOffersForMerchant, merchantOrderView, customerOrderView, merchantReportInvoice, merchantUpdateFulfillment, saveBuyerDetails, requestAlternativeNotice, notifyAlternative } from '../src/services/orders.js';
 import { transition } from '../src/services/core.js';
 import { PendingPaymentGateway, DemoPaymentGateway, paymentGatewayFromEnv } from '../src/integrations/payments.js';
 import { all } from '../src/db/index.js';
@@ -13,7 +13,7 @@ describe('recorrido de compra', () => {
     expect(order(ctx, id).status).toBe('buscando_comercio');
     const att = pendingAttempt(ctx, id);
     expect(att).toBeTruthy();
-    await expect(payAndConfirm(ctx, id, true)).rejects.toThrow(/comercio vendedor/);
+    await expect(payAndConfirm(ctx, id, true, buyer())).rejects.toThrow(/comercio vendedor/);
     expect(order(ctx, id).payment_status).toBe('no_iniciado');
   });
 
@@ -39,7 +39,7 @@ describe('recorrido de compra', () => {
     // El cliente ve al vendedor antes de pagar.
     expect(customerOrderView(ctx, id).seller.legal_name).toMatch(/FICTICIO/);
 
-    const r = await payAndConfirm(ctx, id, true);
+    const r = await payAndConfirm(ctx, id, true, buyer());
     expect(r.ok).toBe(true);
     const c = order(ctx, id);
     expect(c.status).toBe('confirmado');
@@ -53,7 +53,7 @@ describe('recorrido de compra', () => {
     expect(emails[0].body).toMatch(/Factura/);
     expect(emails[0].body).toMatch(/arrepentimiento/i);
     // Reintentar el pago no duplica nada.
-    await expect(payAndConfirm(ctx, id, true)).rejects.toThrow();
+    await expect(payAndConfirm(ctx, id, true, buyer())).rejects.toThrow();
     expect(all(ctx.db, 'SELECT * FROM emails WHERE order_id = ?', id)).toHaveLength(1);
 
     const attempts = all<any>(ctx.db, 'SELECT outcome FROM assignment_attempts WHERE order_id = ? ORDER BY attempt_number', id);
@@ -73,7 +73,9 @@ describe('recorrido de compra', () => {
     expect(o.cancel_reason).toBe('sin_comercio_disponible');
     expect(o.payment_status).toBe('no_iniciado');
     const emails = all<any>(ctx.db, 'SELECT kind FROM emails WHERE order_id = ?', id);
-    expect(emails.map((e) => e.kind)).toEqual(['pedido_no_concretado']);
+    // Sin datos personales todavía (se piden recién con un comercio que aceptó): el aviso es en pantalla, no por correo.
+    expect(emails).toHaveLength(0);
+    expect(get(ctx.db, 'SELECT COUNT(*) n FROM order_buyers WHERE order_id = ?', id).n).toBe(0);
   });
 
   it('CP sin cobertura: no hay venta', async () => {
@@ -87,7 +89,7 @@ describe('recorrido de compra', () => {
     const { id } = await placeOrder(ctx);
     const a = pendingAttempt(ctx, id);
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
-    const r = await payAndConfirm(ctx, id, true);
+    const r = await payAndConfirm(ctx, id, true, buyer());
     expect(r.ok).toBe(false);
     const o = order(ctx, id);
     expect(o.status).toBe('aceptado_por_comercio');
@@ -103,7 +105,7 @@ describe('recorrido de compra', () => {
     const a = pendingAttempt(ctx, id);
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
     run(ctx.db, 'UPDATE orders SET total_cents = 980013 WHERE id = ?', id);
-    const r = await payAndConfirm(ctx, id, true);
+    const r = await payAndConfirm(ctx, id, true, buyer());
     expect(r.ok).toBe(false);
     expect(order(ctx, id).status).toBe('aceptado_por_comercio');
     expect(order(ctx, id).payment_status).toBe('rechazado');
@@ -135,7 +137,7 @@ describe('privacidad', () => {
 
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
     expect(merchantOrderView(ctx, a.merchant_id, id)!.buyer).toBeUndefined();
-    await payAndConfirm(ctx, id, true);
+    await payAndConfirm(ctx, id, true, buyer());
     const v = merchantOrderView(ctx, a.merchant_id, id)!;
     expect(v.buyer.full_name).toBe('Compradora Prueba');
     expect(v.buyer.marketing_consent).toBe(false);
@@ -151,7 +153,7 @@ describe('privacidad', () => {
     const a = pendingAttempt(ctx, id);
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
     const stockBefore = all<any>(ctx.db, 'SELECT product_id, quantity FROM merchant_inventory WHERE merchant_id = ? ORDER BY product_id', a.merchant_id);
-    const r = await payAndConfirm(ctx, id, true);
+    const r = await payAndConfirm(ctx, id, true, buyer());
     expect(r.ok).toBe(true);
     const o = order(ctx, id);
     expect(o.status).toBe('demo_completada');
@@ -184,7 +186,7 @@ describe('privacidad', () => {
     const { id } = await placeOrder(ctx);
     const a = pendingAttempt(ctx, id);
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
-    await payAndConfirm(ctx, id, true);
+    await payAndConfirm(ctx, id, true, buyer());
     expect(() => merchantReportInvoice(ctx, a.merchant_id, id, 'B', '00001-00000001')).toThrow(/demostración/);
     const o = order(ctx, id);
     merchantUpdateFulfillment(ctx, a.merchant_id, id, o.delivery_method === 'envio' ? 'enviado' : 'listo_para_retiro');
@@ -211,5 +213,53 @@ describe('privacidad', () => {
   it('el modo demo de pagos solo se habilita con DEMO_MODE', () => {
     expect(() => paymentGatewayFromEnv('demo', false)).toThrow();
     expect(paymentGatewayFromEnv(undefined, true).mode).toBe('pending');
+  });
+});
+
+describe('datos personales y aviso de alternativa', () => {
+  it('los datos del comprador se piden recién con un comercio que aceptó', async () => {
+    const ctx = setup();
+    const { id } = await placeOrder(ctx);
+    expect(() => saveBuyerDetails(ctx, id, buyer())).toThrow(/recién cuando un comercio acepta/);
+    expect(get(ctx.db, 'SELECT COUNT(*) n FROM order_buyers WHERE order_id = ?', id).n).toBe(0);
+    const a = pendingAttempt(ctx, id);
+    await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
+    await expect(payAndConfirm(ctx, id, true)).rejects.toThrow(/Faltan tus datos/);
+    expect(order(ctx, id).status).toBe('aceptado_por_comercio');
+    const r = await payAndConfirm(ctx, id, true, buyer());
+    expect(r.ok).toBe(true);
+  });
+
+  it('con retiro no se guarda domicilio', async () => {
+    const ctx = setup();
+    const { id } = await placeOrder(ctx, undefined, buyer({ deliveryMethod: 'retiro' }));
+    const a = pendingAttempt(ctx, id);
+    await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
+    await payAndConfirm(ctx, id, true, buyer({ streetAddress: 'No debería guardarse 1' }));
+    expect(get<any>(ctx.db, 'SELECT street_address FROM order_buyers WHERE order_id = ?', id).street_address).toBeNull();
+  });
+
+  it('aviso de alternativa: opcional, único, nunca simulado sin correo verificado y no visible para comercios', async () => {
+    const noMail = setup();
+    const { id: id1 } = await placeOrder(noMail, undefined, buyer({ postalCode: '9410' }));
+    expect(requestAlternativeNotice(noMail, id1, 'a@ejemplo.invalid').ok).toBe(false);
+    expect((await notifyAlternative(noMail, id1)).ok).toBe(false);
+    expect(all(noMail.db, 'SELECT * FROM emails')).toHaveLength(0);
+
+    const sent: string[] = [];
+    const ctx = setup();
+    (ctx as any).mailer = { name: 'proveedor_verificado_test', verified: true, send: async (m: any) => { sent.push(m.to); return 'enviado'; } };
+    const { id } = await placeOrder(ctx, undefined, buyer({ postalCode: '9410' }));
+    expect(order(ctx, id).cancel_reason).toBe('sin_comercio_disponible');
+    expect(requestAlternativeNotice(ctx, id, 'no-es-correo').ok).toBe(false);
+    expect(requestAlternativeNotice(ctx, id, 'Ana@Ejemplo.invalid').ok).toBe(true);
+    expect((await notifyAlternative(ctx, id)).ok).toBe(true);
+    expect((await notifyAlternative(ctx, id)).ok).toBe(false);
+    expect(sent).toEqual(['ana@ejemplo.invalid']);
+    // Ningún comercio puede ver este correo: no está en sus vistas.
+    for (const m of all<any>(ctx.db, 'SELECT id FROM merchants')) {
+      expect(JSON.stringify(pendingOffersForMerchant(ctx, m.id))).not.toMatch(/ana@ejemplo/);
+      expect(JSON.stringify(merchantOrderView(ctx, m.id, id) ?? {})).not.toMatch(/ana@ejemplo/);
+    }
   });
 });

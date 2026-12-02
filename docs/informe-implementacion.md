@@ -51,11 +51,12 @@ Ya existía de iteraciones anteriores, sin cambios de fondo:
 **Comprador:**
 
 1. Navega el catálogo y arma el carrito.
-2. Carga los datos de entrega o retiro (CP, domicilio y contacto), con el aviso de privacidad y
-   un consentimiento separado y opcional para publicidad del comercio.
+2. Indica solo el código postal y si quiere envío o retiro. No se piden datos personales.
 3. El pedido pasa a `buscando_comercio`. El cliente ve "Confirmando disponibilidad" y no ve los
    intentos ni recibe correos por ellos.
-4. Un comercio acepta y reserva el stock. Antes del pago, el cliente ve la revisión completa:
+4. Un comercio acepta y reserva el stock. Recién entonces se piden nombre, correo, teléfono,
+   domicilio (solo para envío) y DNI/CUIT opcional, con el aviso de privacidad y un
+   consentimiento separado y opcional para publicidad. Antes del último paso, el cliente ve:
    - razón social, CUIT, condición de IVA, domicilio y contacto del vendedor;
    - productos y cantidades;
    - precio final con envío y descuento;
@@ -72,8 +73,9 @@ Ya existía de iteraciones anteriores, sin cambios de fondo:
    - **Demo (`DEMO_MODE=true`):** el recorrido termina en `demo_completada`, con la leyenda
      "esto no es una compra". No hay pago, no se descuenta stock y no corresponde factura. El
      correo, el envío y los pasos de entrega posteriores quedan marcados como simulados.
-6. Si nadie puede tomar el pedido, se cancela con `sin_comercio_disponible`, sin cobro y con un
-   único aviso.
+6. Si nadie puede tomar el pedido, se cancela con `sin_comercio_disponible`, sin cobro, y se
+   informa en pantalla. El aviso opcional por correo solo se ofrece con un proveedor de correo
+   verificado; hoy no hay, así que no se ofrece ni se guarda el correo.
 
 **Asignación:** cada intento guarda en `assignment_runs` la evaluación completa de todos los
 comercios.

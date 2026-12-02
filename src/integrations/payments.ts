@@ -80,7 +80,7 @@ export class DemoPaymentGateway implements PaymentGateway {
   readonly live = false;
   readonly supportsDeferredCapture = false;
   readonly customerNotice =
-    'DEMO: no hay un procesador de pagos conectado. Este paso no autoriza ni cobra nada; solo simula la compra.';
+    'DEMO: no hay un procesador de pagos conectado. Este paso no autoriza ni cobra nada: solo completa el recorrido de demostración.';
   private unsupported(): Promise<PaymentResult> {
     return Promise.resolve({ result: 'unsupported', detail: 'La demo no simula operaciones del procesador.' });
   }

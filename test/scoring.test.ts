@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { computeScore, validateConfig, MerchantMetrics } from '../src/domain/scoring.js';
 import { evaluateCandidate, rankCandidates, CandidateInput } from '../src/domain/ranking.js';
 import { DEFAULT_ASSIGNMENT_CONFIG as CFG } from '../src/config/defaults.js';
-import { setup, placeOrder, pendingAttempt, run, get } from './helpers.js';
+import { setup, placeOrder, pendingAttempt, run, get, buyer } from './helpers.js';
 import { respondToOffer } from '../src/services/assignment.js';
 import { payAndConfirm } from '../src/services/orders.js';
 import { getActiveConfig, saveConfig, recalculateScore } from '../src/services/scores.js';
@@ -75,7 +75,7 @@ describe('asignación en la base', () => {
     const { id } = await placeOrder(ctx, [['p-silica-lavanda-38', 1]]);
     const a = pendingAttempt(ctx, id);
     await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar');
-    await payAndConfirm(ctx, id, true);
+    await payAndConfirm(ctx, id, true, buyer());
     return a.merchant_id as string;
   }
 

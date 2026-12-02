@@ -3,8 +3,9 @@ import { STORE_CONFIG } from '../../config/defaults.js';
 import { Ctx } from '../../context.js';
 import { createTicket, requestWithdrawal } from '../../services/customer-care.js';
 import { PRIVACY_NOTICE_VERSION } from '../../services/orders.js';
-import { errorsBox, html, layout, Raw } from '../html.js';
+import { cfg, errorsBox, html, layout, Raw } from '../html.js';
 
+const PEND = (what: string) => html`<span class="pending">A completar antes de operar: ${what}</span>`;
 const DRAFT = html`<p class="warn small"><strong>Borrador para revisión legal.</strong> Este texto es orientativo y debe validarlo un abogado antes de operar con pedidos reales.</p>`;
 
 export function careRoutes(ctx: Ctx): Router {
@@ -46,9 +47,9 @@ export function careRoutes(ctx: Ctx): Router {
 
   // ---------- Atención ----------
   const helpForm = (values: any = {}, errors?: string[]) => page('Atención al cliente', html`
-    <h1>Atención al cliente</h1>
+    <h1>Atención al cliente CanCat</h1>
     <p>CanCat recibe todas las consultas y reclamos sobre compras hechas en esta tienda, aunque el vendedor sea un comercio asociado. Si hace falta, lo gestionamos con el comercio y te respondemos nosotros.</p>
-    <p class="small muted">Correo: ${STORE_CONFIG.support.email} · Horario: ${STORE_CONFIG.support.hours}</p>
+    <dl class="kv card" style="margin-bottom:16px"><dt>Correo</dt><dd>${cfg(STORE_CONFIG.support.email)}</dd><dt>Horario</dt><dd>${cfg(STORE_CONFIG.support.hours)}</dd><dt>Formulario</dt><dd>Siempre disponible, acá abajo.</dd></dl>
     ${errorsBox(errors)}
     <form method="post" action="/ayuda" class="card">
       <label for="kind">Tipo</label><select id="kind" name="kind"><option value="consulta">Consulta</option><option value="reclamo" ${values.kind === 'reclamo' ? 'selected' : ''}>Reclamo</option></select>
@@ -77,21 +78,21 @@ export function careRoutes(ctx: Ctx): Router {
     <h1>Aviso de privacidad</h1>${DRAFT}
     <p class="small muted">Versión ${PRIVACY_NOTICE_VERSION}</p>
     <h2>Quién trata tus datos</h2>
-    <p>${STORE_CONFIG.operator.legalName} (CanCat), CUIT ${STORE_CONFIG.operator.cuit}, con domicilio en ${STORE_CONFIG.operator.address}, opera esta tienda y es responsable de los datos que nos das al comprar. El comercio asociado que acepta tu pedido pasa a ser responsable de los datos que le compartimos para venderte y entregarte.</p>
+    <p>${cfg(STORE_CONFIG.operator.legalName)} (CanCat), CUIT ${cfg(STORE_CONFIG.operator.cuit)}, con domicilio en ${cfg(STORE_CONFIG.operator.address)}, opera esta tienda y es responsable de los datos que nos das al comprar. El comercio asociado que acepta tu pedido pasa a ser responsable de los datos que le compartimos para venderte y entregarte.</p>
     <h2>Qué datos usamos y para qué</h2>
     <ul>
-      <li><strong>Código postal, modalidad de entrega, productos y cantidades:</strong> para encontrar un comercio que pueda venderte y entregarte el pedido.</li>
+      <li><strong>Código postal, modalidad de entrega, productos y cantidades:</strong> para encontrar un comercio que pueda venderte y entregarte el pedido. Es lo único que pedimos antes de que un comercio acepte.</li>
       <li><strong>Nombre, correo, teléfono, domicilio y DNI/CUIT (si lo das):</strong> para que el comercio vendedor te venda, facture y entregue, y para que CanCat te informe sobre tu compra y atienda tus consultas, reclamos y solicitudes de arrepentimiento.</li>
     </ul>
     <h2>Con quién los compartimos</h2>
     <ul>
       <li><strong>Comercios candidatos:</strong> mientras buscamos quién puede tomar tu pedido, los comercios consultados solo ven los productos, las cantidades, la zona (código postal) y la modalidad de entrega. No ven tu nombre ni tus datos de contacto.</li>
       <li><strong>Comercio vendedor:</strong> solo el comercio que aceptó tu pedido recibe tus datos personales, una vez confirmada la compra, y únicamente los necesarios para vender, facturar y entregar. Registramos cada vez que se le comparten.</li>
-      <li><strong>Proveedores de CanCat</strong> (procesamiento de pagos, envío de correos, alojamiento): solo para prestar el servicio. PENDIENTE: completar con los proveedores efectivamente contratados y, si corresponde, informar transferencias internacionales.</li>
+      <li><strong>Proveedores de CanCat</strong> (procesamiento de pagos, envío de correos, alojamiento): solo para prestar el servicio. ${PEND('completar con los proveedores efectivamente contratados y, si corresponde, informar transferencias internacionales.')}</li>
     </ul>
     <h2>Publicidad</h2>
     <p>El comercio vendedor no puede usar tus datos para enviarte publicidad propia salvo que lo aceptes en forma separada y opcional al comprar. Comprar no requiere ese consentimiento y podés retirarlo cuando quieras escribiendo a <a href="/ayuda">Atención al cliente</a>.</p>
-    <h2>Conservación</h2><p>PENDIENTE: plazo de conservación según obligaciones legales y fiscales, a definir con asesoramiento profesional.</p>
+    <h2>Conservación</h2><p>${PEND('plazo de conservación según obligaciones legales y fiscales, a definir con asesoramiento profesional.')}</p>
     <h2>Tus derechos</h2>
     <p>Podés pedir acceso, rectificación, actualización o supresión de tus datos desde <a href="/ayuda">Atención al cliente</a>. El titular de los datos personales tiene la facultad de ejercer el derecho de acceso a los mismos en forma gratuita a intervalos no inferiores a seis meses, salvo que se acredite un interés legítimo al efecto conforme lo establecido en el artículo 14, inciso 3 de la Ley N° 25.326. La Agencia de Acceso a la Información Pública, en su carácter de órgano de control de la Ley N° 25.326, tiene la atribución de atender las denuncias y reclamos que interpongan quienes resulten afectados en sus derechos por incumplimiento de las normas vigentes en materia de protección de datos personales.</p>
     <p>Este aviso explica cómo usamos tus datos. No reemplaza ni limita los derechos que te reconoce la ley.</p>`)));
@@ -113,16 +114,17 @@ export function careRoutes(ctx: Ctx): Router {
       <li><strong>Envío o retiro:</strong> el costo y el plazo dependen del vendedor asignado y se muestran antes de confirmar.</li>
       <li><strong>Arrepentimiento:</strong> ${STORE_CONFIG.withdrawalDays} días corridos, sin costo para vos; los gastos de devolución están a cargo del vendedor.</li>
       <li><strong>Garantía:</strong> garantía legal para bienes nuevos cuando corresponda. Si un producto llega dañado o no es el pedido, avisanos desde <a href="/ayuda">Atención al cliente</a>.</li>
-      <li><strong>Cambios por otros motivos:</strong> PENDIENTE: política comercial a definir por CanCat y la red de comercios.</li>
+      <li><strong>Cambios por otros motivos:</strong> ${PEND('política comercial a definir por CanCat y la red de comercios.')}</li>
     </ul>`)));
 
   r.get('/legales/como-funciona', (_req, res) => res.send(page('Cómo funciona la venta', html`
     <h1>Cómo funciona la venta</h1>
     <ol>
-      <li>Elegís productos y nos indicás dónde y cómo querés recibirlos.</li>
+      <li>Elegís productos y nos indicás tu código postal y si querés envío o retiro. Todavía no te pedimos datos personales.</li>
       <li>Buscamos automáticamente un comercio de nuestra red que cubra tu zona, tenga los productos y pueda entregarlos.</li>
-      <li>Ese comercio confirma el pedido y su stock. Te mostramos quién es, el precio final, el costo y plazo de entrega.</li>
+      <li>Ese comercio confirma el pedido y su stock. Te mostramos quién es, el precio final, el costo y plazo de entrega, y recién ahí te pedimos tus datos, que solo recibe ese comercio.</li>
       <li>Confirmás y pagás. Recién ahí se concreta la venta y te enviamos un único correo de confirmación.</li>
+      <li>Si ningún comercio puede tomarlo, te lo decimos en pantalla y no se cobra nada.</li>
     </ol>
     <p>La asignación se basa en criterios operativos objetivos (cobertura, disponibilidad, cumplimiento de plazos, atención) y rota entre comercios de desempeño equivalente.</p>`)));
 

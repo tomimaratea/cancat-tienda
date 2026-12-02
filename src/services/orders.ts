@@ -49,19 +49,29 @@ export function getCart(ctx: Ctx, cartId: string | undefined) {
 
 // ---------- Pedido ----------
 
-export interface CheckoutInput {
+/**
+ * Paso "Entrega": solo lo necesario para comprobar cobertura y disponibilidad.
+ * Ningún dato personal se pide ni se guarda hasta que un comercio acepta el pedido.
+ */
+export interface SearchInput {
+  postalCode: string;
+  deliveryMethod: 'envio' | 'retiro';
+  couponCode?: string;
+}
+
+/** Paso "Revisión": datos del comprador, solo después de que un comercio aceptó. */
+export interface BuyerInput {
   fullName: string;
   email: string;
   phone: string;
   documentNumber?: string;
-  postalCode: string;
   streetAddress?: string;
   addressNotes?: string;
-  deliveryMethod: 'envio' | 'retiro';
   marketingConsent: boolean;
   privacyAcknowledged: boolean;
-  couponCode?: string;
 }
+
+export type CheckoutInput = SearchInput & BuyerInput;
 
 // ---------- Cupones ----------
 
@@ -87,14 +97,19 @@ export class ValidationError extends Error {
   }
 }
 
-export function validateCheckout(i: CheckoutInput): string[] {
+export function validateSearch(i: SearchInput): string[] {
+  const e: string[] = [];
+  if (!/^[A-Za-z]?\d{4}[A-Za-z]{0,3}$/.test((i.postalCode ?? '').trim())) e.push('Ingresá un código postal válido.');
+  if (i.deliveryMethod !== 'envio' && i.deliveryMethod !== 'retiro') e.push('Elegí envío o retiro.');
+  return e;
+}
+
+export function validateBuyer(i: BuyerInput, deliveryMethod: 'envio' | 'retiro'): string[] {
   const e: string[] = [];
   if (!i.fullName?.trim()) e.push('Ingresá tu nombre y apellido.');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(i.email ?? '')) e.push('Ingresá un correo válido.');
   if (!/^[0-9+()\s-]{6,20}$/.test(i.phone ?? '')) e.push('Ingresá un teléfono válido.');
-  if (!/^[A-Za-z]?\d{4}[A-Za-z]{0,3}$/.test((i.postalCode ?? '').trim())) e.push('Ingresá un código postal válido.');
-  if (i.deliveryMethod !== 'envio' && i.deliveryMethod !== 'retiro') e.push('Elegí envío o retiro.');
-  if (i.deliveryMethod === 'envio' && !i.streetAddress?.trim()) e.push('Ingresá el domicilio de entrega.');
+  if (deliveryMethod === 'envio' && !i.streetAddress?.trim()) e.push('Ingresá el domicilio de entrega.');
   if (!i.privacyAcknowledged) e.push('Necesitamos que leas el aviso de privacidad.');
   return e;
 }
@@ -107,10 +122,11 @@ export function normalizePostalCode(pc: string): string {
 
 /**
  * Crea el pedido a partir del carrito y arranca la búsqueda de comercio.
+ * Solo usa carrito, CP, modalidad y cupón: no recibe ni guarda datos personales.
  * No se cobra nada en este paso.
  */
-export async function createOrderFromCart(ctx: Ctx, cartId: string, input: CheckoutInput) {
-  const errors = validateCheckout(input);
+export async function createOrderFromCart(ctx: Ctx, cartId: string, input: SearchInput) {
+  const errors = validateSearch(input);
   const cart = getCart(ctx, cartId);
   if (!cart.items.length) errors.push('El carrito está vacío.');
   const coupon = findCoupon(ctx, input.couponCode);
@@ -143,21 +159,42 @@ export async function createOrderFromCart(ctx: Ctx, cartId: string, input: Check
         id, it.id, it.name, it.presentation, it.price_cents, it.quantity,
       );
     }
-    run(
-      ctx.db,
-      `INSERT INTO order_buyers (order_id, full_name, email, phone, document_number, street_address, address_notes,
-                                 marketing_consent, marketing_consent_at, privacy_notice_version)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id, input.fullName.trim(), input.email.trim().toLowerCase(), input.phone.trim(), input.documentNumber?.trim() || null,
-      input.deliveryMethod === 'envio' ? input.streetAddress!.trim() : null, input.addressNotes?.trim() || null,
-      input.marketingConsent ? 1 : 0, input.marketingConsent ? now : null, PRIVACY_NOTICE_VERSION,
-    );
-    logEvent(ctx, id, 'pedido_creado', 'cliente', { consentimiento_marketing: input.marketingConsent, cupon: coupon?.code ?? null }, null, ORDER_STATUS.RECIBIDO);
+    logEvent(ctx, id, 'pedido_creado', 'cliente', { cupon: coupon?.code ?? null, datos_personales: 'no solicitados todavía' }, null, ORDER_STATUS.RECIBIDO);
     transition(ctx, id, ORDER_STATUS.BUSCANDO_COMERCIO, 'sistema');
     run(ctx.db, 'DELETE FROM cart_items WHERE cart_id = ?', cartId);
   });
   await offerNext(ctx, id);
   return { id, publicCode, token };
+}
+
+/**
+ * Guarda los datos del comprador. Solo se permite con un comercio que ya aceptó el pedido:
+ * antes de eso no se piden ni se guardan datos personales.
+ */
+export function saveBuyerDetails(ctx: Ctx, orderId: string, input: BuyerInput) {
+  const order = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ?', orderId);
+  if (!order) throw new PaymentFlowError('Pedido inexistente');
+  if (order.status !== ORDER_STATUS.ACEPTADO_POR_COMERCIO || !order.assigned_merchant_id) {
+    throw new PaymentFlowError('Tus datos se piden recién cuando un comercio acepta el pedido.');
+  }
+  const errors = validateBuyer(input, order.delivery_method);
+  if (errors.length) throw new ValidationError(errors);
+  const now = ctx.clock.now().toISOString();
+  run(
+    ctx.db,
+    `INSERT INTO order_buyers (order_id, full_name, email, phone, document_number, street_address, address_notes,
+                               marketing_consent, marketing_consent_at, privacy_notice_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(order_id) DO UPDATE SET full_name = excluded.full_name, email = excluded.email, phone = excluded.phone,
+       document_number = excluded.document_number, street_address = excluded.street_address, address_notes = excluded.address_notes,
+       marketing_consent = excluded.marketing_consent, marketing_consent_at = excluded.marketing_consent_at,
+       privacy_notice_version = excluded.privacy_notice_version`,
+    orderId, input.fullName.trim(), input.email.trim().toLowerCase(), input.phone.trim(), input.documentNumber?.trim() || null,
+    order.delivery_method === 'envio' ? input.streetAddress!.trim() : null,
+    order.delivery_method === 'envio' ? input.addressNotes?.trim() || null : null,
+    input.marketingConsent ? 1 : 0, input.marketingConsent ? now : null, PRIVACY_NOTICE_VERSION,
+  );
+  logEvent(ctx, orderId, 'datos_comprador_cargados', 'cliente', { consentimiento_marketing: input.marketingConsent });
 }
 
 export function findOrderByToken(ctx: Ctx, publicCode: string, token: string) {
@@ -170,7 +207,7 @@ export function findOrderByToken(ctx: Ctx, publicCode: string, token: string) {
 export function customerOrderView(ctx: Ctx, orderId: string) {
   const order = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ?', orderId)!;
   const items = all<any>(ctx.db, 'SELECT * FROM order_items WHERE order_id = ?', orderId);
-  const buyer = get<any>(ctx.db, 'SELECT * FROM order_buyers WHERE order_id = ?', orderId)!;
+  const buyer = get<any>(ctx.db, 'SELECT * FROM order_buyers WHERE order_id = ?', orderId);
   const seller = order.assigned_merchant_id
     ? get<any>(
         ctx.db,
@@ -189,7 +226,7 @@ export class PaymentFlowError extends Error {}
  * Último paso de compra. Solo es posible con comercio asignado y stock reservado.
  * La venta queda confirmada únicamente si el procesador confirma el pago.
  */
-export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: boolean) {
+export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: boolean, buyer?: BuyerInput) {
   const order = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ?', orderId);
   if (!order) throw new PaymentFlowError('Pedido inexistente');
   if (order.status !== ORDER_STATUS.ACEPTADO_POR_COMERCIO || !order.assigned_merchant_id) {
@@ -198,6 +235,10 @@ export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: bo
   if (!termsAccepted) throw new PaymentFlowError('Tenés que aceptar las condiciones de la compra.');
   if (Date.parse(order.reservation_expires_at) < ctx.clock.now().getTime()) {
     throw new PaymentFlowError('La reserva de stock venció. Volvé a iniciar la compra.');
+  }
+  if (buyer) saveBuyerDetails(ctx, orderId, buyer);
+  if (!get(ctx.db, 'SELECT 1 FROM order_buyers WHERE order_id = ?', orderId)) {
+    throw new PaymentFlowError('Faltan tus datos de contacto y entrega.');
   }
   if ([PAYMENT_STATUS.AUTORIZADO, PAYMENT_STATUS.CAPTURADO].includes(order.payment_status)) {
     throw new PaymentFlowError('El pago ya está en proceso.');
@@ -219,7 +260,7 @@ export async function payAndConfirm(ctx: Ctx, orderId: string, termsAccepted: bo
     if (sim.result === 'rejected') {
       run(ctx.db, 'UPDATE orders SET payment_status = ?, payment_provider = ?, updated_at = ? WHERE id = ?',
         PAYMENT_STATUS.RECHAZADO, gw.name, ctx.clock.now().toISOString(), orderId);
-      return { ok: false as const, reason: 'rechazado', message: 'El pago no se completó (simulación de demo). Podés intentar nuevamente.' };
+      return { ok: false as const, reason: 'rechazado', message: 'La demo simuló un pago no completado (total terminado en 13 centavos). No se cobró nada. Podés intentar nuevamente.' };
     }
     run(ctx.db, 'UPDATE orders SET payment_provider = ?, updated_at = ? WHERE id = ?', gw.name, ctx.clock.now().toISOString(), orderId);
     await completeDemoOrder(ctx, order);
@@ -572,4 +613,51 @@ export function updateInventory(ctx: Ctx, merchantId: string, productId: string,
      ON CONFLICT(merchant_id, product_id) DO UPDATE SET quantity = excluded.quantity, offered = excluded.offered, updated_at = excluded.updated_at`,
     merchantId, productId, quantity, offered ? 1 : 0, ctx.clock.now().toISOString(),
   );
+}
+
+// ---------- Pedido sin comercio: aviso opcional de alternativa ----------
+
+/** Solo se ofrece con un proveedor de correo verificado. Sin él, no se guarda el correo ni se simula el aviso. */
+export function alternativeNoticeAvailable(ctx: Ctx): boolean {
+  return ctx.mailer.verified === true;
+}
+
+export function alternativeNoticeRequest(ctx: Ctx, orderId: string) {
+  return get<any>(ctx.db, 'SELECT * FROM alternative_notice_requests WHERE order_id = ?', orderId);
+}
+
+/**
+ * El comprador deja, si quiere, un correo para UN único aviso si aparece una alternativa.
+ * No se comparte con comercios. Solo para pedidos cancelados por falta de comercio.
+ */
+export function requestAlternativeNotice(ctx: Ctx, orderId: string, email: string) {
+  const o = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ?', orderId);
+  if (!o || o.status !== ORDER_STATUS.CANCELADO || o.cancel_reason !== CANCEL_REASON.SIN_COMERCIO) {
+    return { ok: false as const, message: 'Este aviso solo existe para pedidos que no encontraron comercio.' };
+  }
+  if (!alternativeNoticeAvailable(ctx)) {
+    return { ok: false as const, message: 'El aviso por correo no está disponible: la tienda todavía no tiene un servicio de correo verificado. No guardamos tu correo.' };
+  }
+  const clean = email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean)) return { ok: false as const, message: 'Ingresá un correo válido.' };
+  run(ctx.db, 'INSERT OR IGNORE INTO alternative_notice_requests (order_id, email, created_at) VALUES (?, ?, ?)', orderId, clean, ctx.clock.now().toISOString());
+  logEvent(ctx, orderId, 'aviso_alternativa_solicitado', 'cliente', {});
+  return { ok: true as const };
+}
+
+/** CanCat envía el único aviso cuando identifica una alternativa. Nunca sin proveedor verificado. */
+export async function notifyAlternative(ctx: Ctx, orderId: string, actor = 'cancat') {
+  if (!alternativeNoticeAvailable(ctx)) return { ok: false as const, message: 'No hay un servicio de correo verificado: el aviso no se envía.' };
+  const req = alternativeNoticeRequest(ctx, orderId);
+  if (!req) return { ok: false as const, message: 'El comprador no pidió aviso.' };
+  if (req.notified_at) return { ok: false as const, message: 'El aviso ya se envió.' };
+  const o = get<any>(ctx.db, 'SELECT public_code FROM orders WHERE id = ?', orderId)!;
+  await queueEmailOnce(
+    ctx, { orderId }, 'alternativa_disponible', req.email,
+    `CanCat: puede haber disponibilidad para tu pedido ${o.public_code}`,
+    `Hola:\n\nNos pediste que te avisáramos si aparecía una alternativa para tu pedido ${o.public_code}, que no pudo concretarse. Puede que ahora un comercio de nuestra red tenga disponibilidad en tu zona. Si te interesa, armá el pedido de nuevo en la tienda: no reservamos nada ni se hizo ningún cargo.\n\nEste es el único aviso que te enviamos por ese pedido.\n\nCanCat`,
+  );
+  run(ctx.db, 'UPDATE alternative_notice_requests SET notified_at = ? WHERE order_id = ?', ctx.clock.now().toISOString(), orderId);
+  logEvent(ctx, orderId, 'aviso_alternativa_enviado', actor, {});
+  return { ok: true as const };
 }

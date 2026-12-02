@@ -119,15 +119,19 @@ export async function simulateScenario(ctx: Ctx, n = 30, days = 14, seed = 42) {
     const email = `cliente${String(i + 1).padStart(3, '0')}@ejemplo.invalid`;
     const delivery = rnd() < 0.75 ? 'envio' : 'retiro';
     const { id, publicCode } = await createOrderFromCart(ctx, cart, {
-      fullName: name, email, phone: '11 0000 0000', postalCode: pick(cps), streetAddress: delivery === 'envio' ? 'Domicilio ficticio 123' : '',
-      deliveryMethod: delivery, marketingConsent: rnd() < 0.3, privacyAcknowledged: true, couponCode: pick(COUPON_MIX) ?? undefined,
+      postalCode: pick(cps), deliveryMethod: delivery, couponCode: pick(COUPON_MIX) ?? undefined,
     });
+    // Los datos personales (ficticios) se cargan recién en la revisión, con un comercio que aceptó.
+    const buyerData = {
+      fullName: name, email, phone: '11 0000 0000', streetAddress: delivery === 'envio' ? 'Domicilio ficticio 123' : '',
+      marketingConsent: rnd() < 0.3, privacyAcknowledged: true,
+    };
     summary.pedidos++;
     await simulateResponses(ctx, rnd);
     let o = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ?', id)!;
     if (o.status === ORDER_STATUS.ACEPTADO_POR_COMERCIO) {
       clock.advanceMinutes(2 + rnd() * 10);
-      if (rnd() < 0.95) await payAndConfirm(ctx, id, true);
+      if (rnd() < 0.95) await payAndConfirm(ctx, id, true, buyerData);
       else later(45, () => undefined); // la reserva vence sola en el próximo processTimeouts
     }
     o = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ?', id)!;

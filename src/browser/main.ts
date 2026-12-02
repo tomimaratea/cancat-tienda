@@ -1,6 +1,7 @@
 /**
  * Demo navegable: la misma aplicación (rutas, servicios y base SQLite) corriendo dentro del
- * navegador. Dos paneles: lo que ve el comprador y lo que ven CanCat (tablero) o el comercio.
+ * navegador. Una vista a la vez, elegida con el selector "Ver como": Comprador (la tienda,
+ * vista inicial), Comercio (portal) o CanCat (panel interno). Cada vista recuerda su página.
  * Todo es ficticio; el estado se guarda solo en este navegador.
  */
 import initSqlJs from 'sql.js/dist/sql-wasm.js';
@@ -16,7 +17,7 @@ import { processTimeouts } from '../services/assignment.js';
 import { createApp } from '../web/app.js';
 import { CSS } from '../web/html.js';
 
-const STORE_KEY = 'cancat-demo-v3'; // v3: cierre de demo como "demo completada"
+const STORE_KEY = 'cancat-demo-v4'; // v4: datos personales recién con comercio aceptado
 let ctx: Ctx & { clock: DemoClock };
 let app: RouterImpl;
 
@@ -63,17 +64,25 @@ async function boot(fresh: boolean) {
   save();
 }
 
-// ---------- Paneles ----------
+// ---------- Vistas ----------
+
+type Mode = 'tienda' | 'comercio' | 'admin';
+const HOME: Record<Mode, string> = { tienda: '/', comercio: '/comercio', admin: '/admin' };
+const modeOf = (path: string): Mode => (/^\/admin(\/|$|\?)/.test(path) ? 'admin' : /^\/comercio(\/|$|\?)/.test(path) ? 'comercio' : 'tienda');
 
 class Pane {
   path: string;
   cookies = new Map<string, string>();
   history: string[] = [];
   timer: any;
-  constructor(public el: HTMLElement, public home: string) {
-    this.path = home;
+  loaded = false;
+  constructor(public mode: Mode, public el: HTMLElement) {
+    this.path = HOME[mode];
     el.addEventListener('click', (e) => this.onClick(e));
     el.addEventListener('submit', (e) => this.onSubmit(e));
+  }
+  get visible() {
+    return !this.el.hidden;
   }
   cookieHeader() {
     return [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
@@ -92,13 +101,12 @@ class Pane {
       url = res.location;
       res = await dispatch(app, 'GET', url, {}, this.cookieHeader());
     }
-    if (push && url !== this.path) this.history.push(this.path);
+    const moved = url !== this.path;
+    if (push && moved) this.history.push(this.path);
     this.path = url;
-    this.render(res.html);
-    if (method === 'POST') {
-      save();
-      for (const p of panes) if (p !== this) p.refresh();
-    }
+    this.loaded = true;
+    this.render(res.html, push && moved);
+    if (method === 'POST') save();
   }
   refresh() {
     return this.request('GET', this.path, {}, false);
@@ -107,16 +115,23 @@ class Pane {
     const prev = this.history.pop();
     if (prev) this.request('GET', prev, {}, false);
   }
-  render(html: string) {
+  render(html: string, toTop: boolean) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const refresh = doc.querySelector('meta[http-equiv="refresh"]');
-    doc.querySelectorAll('.demo').forEach((n) => n.remove()); // el aviso de demo ya está en la barra superior
-    this.el.querySelector('.pane-body')!.innerHTML = doc.body.innerHTML;
-    this.el.querySelector('.pane-url')!.textContent = this.path.replace(/\?t=[^&]+/, '?t=…');
-    this.el.querySelector('.pane-body')!.scrollTop = 0;
+    doc.querySelectorAll('.demo, .skip').forEach((n) => n.remove()); // el aviso y el selector de demo ya están en la barra superior
+    const body = this.el.querySelector('.pane-body')!;
+    body.innerHTML = doc.body.innerHTML;
+    if (this.visible) {
+      document.title = doc.title || 'Demo tienda CanCat';
+      if (toTop) {
+        window.scrollTo(0, 0);
+        (body.querySelector('h1') as HTMLElement | null)?.setAttribute('tabindex', '-1');
+        (body.querySelector('h1') as HTMLElement | null)?.focus({ preventScroll: true });
+      }
+    }
     if (refresh) {
       const secs = Number(refresh.getAttribute('content')) || 5;
-      this.timer = setTimeout(() => this.refresh(), secs * 1000);
+      this.timer = setTimeout(() => (this.visible ? this.refresh() : undefined), secs * 1000);
     }
   }
   onClick(e: Event) {
@@ -128,9 +143,10 @@ class Pane {
       a.setAttribute('rel', 'noopener');
       return;
     }
+    if (href.startsWith('#')) return;
     if (href.startsWith('/')) {
       e.preventDefault();
-      this.request('GET', href);
+      go(href);
     }
   }
   onSubmit(e: Event) {
@@ -143,12 +159,30 @@ class Pane {
     const body: Record<string, string> = {};
     fd.forEach((v, k) => (body[k] = String(v)));
     const method = (form.getAttribute('method') ?? 'get').toUpperCase();
-    if (method === 'GET') this.request('GET', `${action}?${new URLSearchParams(body)}`);
+    if (method === 'GET') this.request('GET', `${action.split('?')[0]}?${new URLSearchParams(body)}`);
     else this.request('POST', action, body);
   }
 }
 
-const panes: Pane[] = [];
+const panes = {} as Record<Mode, Pane>;
+let active: Mode = 'tienda';
+
+/** Cambia de vista. Al volver a una vista se refresca, para que muestre lo que pasó en las otras. */
+function setMode(mode: Mode) {
+  active = mode;
+  for (const m of Object.keys(panes) as Mode[]) panes[m].el.hidden = m !== mode;
+  document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+  try { sessionStorage.setItem('cancat-demo-mode', mode); } catch { /* opcional */ }
+  window.scrollTo(0, 0);
+}
+
+/** Navega a una ruta en la vista que le corresponde (tienda, comercio o CanCat). */
+function go(path: string) {
+  const mode = modeOf(path);
+  if (mode !== active) setMode(mode);
+  return panes[mode].request('GET', path);
+}
+
 function status(t: string) {
   const s = document.getElementById('boot-status');
   if (s) s.textContent = t;
@@ -158,19 +192,16 @@ async function start(fresh = false) {
   status('Cargando base de datos de la demo…');
   await boot(fresh);
   document.getElementById('boot')!.hidden = true;
-  if (!panes.length) {
-    panes.push(new Pane(document.getElementById('pane-left')!, '/'));
-    panes.push(new Pane(document.getElementById('pane-right')!, '/admin'));
-    document.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) =>
+  if (!panes.tienda) {
+    for (const m of ['tienda', 'comercio', 'admin'] as Mode[]) panes[m] = new Pane(m, document.getElementById(`pane-${m}`)!);
+    document.querySelectorAll<HTMLButtonElement>('.modes [data-mode]').forEach((b) =>
       b.addEventListener('click', () => {
-        const pane = panes[Number(b.dataset.pane)];
-        pane.request('GET', b.dataset.go!);
-        document.body.dataset.view = b.dataset.pane;
+        const m = b.dataset.mode as Mode;
+        setMode(m);
+        panes[m].refresh();
       }),
     );
-    document.querySelectorAll<HTMLButtonElement>('[data-back]').forEach((b) =>
-      b.addEventListener('click', () => panes[Number(b.dataset.back)].back()),
-    );
+    document.getElementById('back')!.addEventListener('click', () => panes[active].back());
     const reset = document.getElementById('reset') as HTMLButtonElement;
     let armed = false;
     reset.addEventListener('click', async () => {
@@ -190,15 +221,17 @@ async function start(fresh = false) {
       const r = await processTimeouts(ctx);
       if (r.expiredOffers || r.expiredReservations || r.shipmentsAdvanced) {
         save();
-        panes.forEach((p) => p.refresh());
+        panes[active].refresh();
       }
     }, 20_000);
+    let initial: Mode = 'tienda';
+    try { const m = sessionStorage.getItem('cancat-demo-mode') as Mode | null; if (m && m in HOME) initial = m; } catch { /* opcional */ }
+    setMode(initial);
   } else {
-    panes.forEach((p) => { p.cookies.clear(); p.history = []; p.path = p.home; });
+    for (const p of Object.values(panes)) { p.cookies.clear(); p.history = []; p.path = HOME[p.mode]; }
   }
-  panes.forEach((p) => p.refresh());
+  await panes[active].refresh();
 }
-
 const style = document.createElement('style');
 style.textContent = CSS.replace(/(^|\})\s*body\{/g, '$1.pane-body{').replace(/main\{/g, '.pane-body main{');
 document.head.appendChild(style);

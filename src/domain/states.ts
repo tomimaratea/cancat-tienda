@@ -44,7 +44,7 @@ export function canTransition(from: OrderStatus, to: OrderStatus): boolean {
 export const STATUS_LABEL: Record<OrderStatus, string> = {
   [S.RECIBIDO]: 'Recibido',
   [S.BUSCANDO_COMERCIO]: 'Confirmando disponibilidad',
-  [S.ACEPTADO_POR_COMERCIO]: 'Listo para confirmar compra',
+  [S.ACEPTADO_POR_COMERCIO]: 'Comercio encontrado: revisá el pedido',
   [S.CONFIRMADO]: 'Confirmado',
   [S.DEMO_COMPLETADA]: 'Demo completada (no es una compra)',
   [S.ENVIADO]: 'Enviado',

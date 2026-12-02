@@ -29,11 +29,14 @@ export function merchantRoutes(ctx: Ctx): Router {
 
   r.get('/', (_req, res) => {
     const ms = all<any>(ctx.db, 'SELECT id, trade_name, status FROM merchants ORDER BY trade_name');
-    res.send(page('Portal de comercios', html`<h1>Portal de comercios (demo)</h1>
-      <p class="muted">En la demo se entra sin contraseña eligiendo un comercio ficticio.</p>
-      <div class="grid">${ms.map((m) => html`<form class="card" method="post" action="/comercio/entrar"><input type="hidden" name="id" value="${m.id}">
-        <h3>${m.trade_name}</h3><p class="badge">${m.status}</p>
-        <p>${pendingOffersForMerchant(ctx, m.id).length} pedido(s) para responder</p><button>Entrar</button></form>`)}</div>`));
+    res.send(page('Portal de comercios', html`<h1>Portal de comercios</h1>
+      <p class="notice small"><strong>Demo:</strong> se entra sin contraseña eligiendo un comercio ficticio. Para operar falta la autenticación real de cada comercio.</p>
+      <ul class="grid" style="list-style:none;padding:0">${ms.map((m) => {
+        const n = pendingOffersForMerchant(ctx, m.id).length;
+        return html`<li><form class="card stack" method="post" action="/comercio/entrar"><input type="hidden" name="id" value="${m.id}">
+        <div><h2 style="margin:0;font-size:18px">${m.trade_name}</h2><p class="row" style="margin:6px 0 0"><span class="badge sim">ficticio</span><span class="badge">${m.status}</span></p></div>
+        <p style="margin:0">${n ? html`<strong>${n} pedido${n === 1 ? '' : 's'} para responder</strong>` : html`<span class="muted">Sin pedidos para responder</span>`}</p><button class="${n ? '' : 'secondary'}" aria-label="Entrar como ${m.trade_name}">Entrar</button></form></li>`;
+      })}</ul>`));
   });
 
   r.post('/entrar', (req, res) => {
@@ -58,23 +61,32 @@ export function merchantRoutes(ctx: Ctx): Router {
     const tickets = ticketsForMerchant(ctx, m.id);
     const withdrawals = withdrawalsForMerchant(ctx, m.id);
     const msg = req.query.msg ? [String(req.query.msg)] : undefined;
-    res.send(page(m.trade_name, html`<h1>${m.trade_name}</h1>${errorsBox(msg)}
-      <p><a href="/comercio/inventario">Actualizar inventario</a></p>
+    const active = orders.filter((o: any) => ['aceptado_por_comercio', 'confirmado', 'demo_completada', 'enviado', 'listo_para_retiro'].includes(o.status)).length;
+    res.send(page(m.trade_name, html`<div class="page-head"><h1>${m.trade_name}</h1><a class="btn secondary" href="/comercio/inventario">Actualizar inventario</a></div>
+      ${m.is_demo ? html`<p><span class="badge sim">Comercio ficticio de demostración</span></p>` : ''}
+      ${errorsBox(msg)}
+      <div class="tiles">
+        <div class="card tile"><div class="small muted">Pedidos para responder</div><div class="kpi">${offers.length}</div></div>
+        <div class="card tile"><div class="small muted">Pedidos en curso</div><div class="kpi">${active}</div></div>
+        <div class="card tile"><div class="small muted">Reclamos derivados</div><div class="kpi">${tickets.length}</div></div>
+        <div class="card tile"><div class="small muted">Arrepentimientos</div><div class="kpi">${withdrawals.length}</div></div>
+      </div>
       <h2>Pedidos para aceptar</h2>
       <p class="small muted">Solo ves productos, cantidades y zona. Los datos del comprador se comparten si aceptás y la compra se confirma.</p>
-      ${offers.length === 0 ? html`<p>No hay pedidos pendientes.</p>` : offers.map((o: any) => html`
-        <div class="card"><p><strong>Zona:</strong> CP ${o.postal_code} ${o.locality ?? ''} · <strong>${o.delivery_method === 'envio' ? 'Envío a domicilio' : 'Retiro en el local'}</strong> · Responder antes de ${fmtDate(o.deadline_at)}</p>
+      ${offers.length === 0 ? html`<p class="card muted">No hay pedidos para responder.</p>` : offers.map((o: any) => html`
+        <div class="card" style="margin-bottom:12px"><p><strong>Zona:</strong> CP ${o.postal_code} ${o.locality ?? ''} · <strong>${o.delivery_method === 'envio' ? 'Envío a domicilio' : 'Retiro en el local'}</strong> · Responder antes de ${fmtDate(o.deadline_at)}</p>
         <ul>${o.items.map((i: any) => html`<li>${i.quantity} × ${i.name_snapshot} (${i.presentation_snapshot}) · ${i.sku}</li>`)}</ul>
-        <form method="post" action="/comercio/ofertas/${o.attempt_id}"><button name="decision" value="aceptar">Aceptar y confirmar stock</button></form>
+        <form method="post" action="/comercio/ofertas/${o.attempt_id}"><button name="decision" value="aceptar">Aceptar y reservar stock</button></form>
+        <details style="margin-top:10px"><summary>No puedo tomarlo</summary>
         <form method="post" action="/comercio/ofertas/${o.attempt_id}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px">
           <div style="flex:1;min-width:200px"><label for="code-${o.attempt_id}">No puedo tomarlo porque…</label><select id="code-${o.attempt_id}" name="decision">
             ${Object.entries(REJECTION_REASONS).map(([code, r]) => html`<option value="${code}">${r.label}</option>`)}</select></div>
           <div style="flex:1;min-width:200px"><label for="reason-${o.attempt_id}">Detalle (opcional)</label><input id="reason-${o.attempt_id}" name="reason"></div>
           <button class="secondary">Rechazar</button>
-        </form></div>`)}
+        </form></details></div>`)}
       <h2>Mis pedidos</h2>
       <div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Estado</th><th>Total</th><th>Factura</th><th></th></tr></thead><tbody>
-      ${orders.map((o: any) => html`<tr><td>${o.public_code}</td><td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}${o.is_simulation ? ' (simulado)' : ''}</td><td>${money(o.total_cents)}</td><td>${o.invoice_status}</td><td><a href="/comercio/pedidos/${o.id}">Ver</a></td></tr>`)}
+      ${orders.map((o: any) => html`<tr><td>${o.public_code}</td><td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}${o.is_simulation ? html` <span class="badge sim">simulado</span>` : ''}</td><td>${money(o.total_cents)}</td><td>${o.is_simulation ? 'No corresponde (demo)' : o.invoice_status}</td><td><a href="/comercio/pedidos/${o.id}" aria-label="Ver pedido ${o.public_code}">Ver</a></td></tr>`)}
       </tbody></table></div>
       <h2>Consultas y reclamos derivados por CanCat</h2>
       ${tickets.length ? html`<ul>${tickets.map((t: any) => html`<li>${t.code} · ${t.kind} · pedido ${t.public_code ?? '-'} · ${t.status}: ${t.message}</li>`)}</ul>` : html`<p>Sin derivaciones.</p>`}
@@ -105,7 +117,7 @@ export function merchantRoutes(ctx: Ctx): Router {
       ${order.is_simulation ? html`<div class="notice"><strong>Recorrido de demostración (simulado).</strong> No hubo pago ni venta: no se descontó stock y no corresponde factura. Los pasos de entrega quedan registrados como simulados.</div>` : ''}
       <p>Estado: <strong>${STATUS_LABEL[order.status as keyof typeof STATUS_LABEL]}</strong> · ${order.delivery_estimate ?? ''}</p>
       <ul>${items.map((i: any) => html`<li>${i.quantity} × ${i.name_snapshot} (${i.presentation_snapshot}) · ${money(i.unit_price_cents * i.quantity)}</li>`)}</ul>
-      <p>Envío: ${money(order.shipping_cents)} · ${order.is_simulation ? 'Total de referencia (no cobrado)' : 'Total cobrado al cliente'}: <strong>${money(order.total_cents)}</strong></p>
+      <p>Envío: ${money(order.shipping_cents)} · ${order.payment_status === 'capturado' ? 'Total cobrado al cliente' : order.is_simulation ? 'Total de referencia (no cobrado)' : 'Total del pedido (sin cobro registrado)'}: <strong>${money(order.total_cents)}</strong></p>
       ${order.discount_cents ? html`<p class="small">Cupón ${order.coupon_code} (${order.origin}): descuento de ${money(order.discount_cents)} absorbido por ${order.discount_funded_by === 'cancat' ? 'CanCat, que te lo compensa' : order.discount_funded_by}.</p>` : ''}
       <div class="card"><h2>Comprador</h2>${buyer ? html`
         <p>${buyer.full_name}<br>${buyer.email} · ${buyer.phone}<br>DNI/CUIT: ${buyer.document_number ?? 'no informado'}

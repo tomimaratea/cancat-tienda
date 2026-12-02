@@ -390,3 +390,13 @@ CREATE INDEX IF NOT EXISTS idx_attempts_pending ON assignment_attempts(outcome, 
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_events_order ON order_events(order_id);
 CREATE INDEX IF NOT EXISTS idx_snapshots_merchant ON merchant_score_snapshots(merchant_id, computed_at);
+
+-- Pedido sin comercio: el comprador puede dejar OPCIONALMENTE un correo para un único aviso si
+-- aparece una alternativa. Solo se acepta con un proveedor de correo verificado. Este correo
+-- nunca se comparte con comercios (no se une con ninguna vista de comercio).
+CREATE TABLE IF NOT EXISTS alternative_notice_requests (
+  order_id     TEXT PRIMARY KEY REFERENCES orders(id),
+  email        TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  notified_at  TEXT
+);

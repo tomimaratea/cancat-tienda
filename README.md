@@ -20,7 +20,7 @@ DEMO_MODE=true PAYMENT_PROVIDER=demo ADMIN_TOKEN=elegí-uno npm start
 # http://localhost:3000            tienda
 # http://localhost:3000/comercio   portal de comercios (demo, sin contraseña)
 # http://localhost:3000/admin      administración (pide ADMIN_TOKEN)
-npm test                           # 43 tests
+npm test                           # 48 tests
 npm run build:demo                 # demo navegable en dist/demo/index.html
 npm run typecheck
 ```
@@ -37,8 +37,12 @@ npm run typecheck
 ### Demo navegable (sin servidor)
 
 `npm run build:demo` genera `dist/demo/index.html`: la misma app (rutas, servicios y SQLite vía
-sql.js/WebAssembly) corriendo en el navegador, con dos paneles (cliente y CanCat/comercio), 30
-pedidos simulados de 14 días y el simulador en el tablero. El estado queda solo en ese navegador.
+sql.js/WebAssembly) corriendo en el navegador. Muestra **una vista a la vez**: la tienda es la
+vista inicial y el selector "Ver como" de la barra superior cambia a **Comercio** (portal) o
+**CanCat** (panel interno); cada vista recuerda su página. Trae 30 pedidos simulados de 14 días y
+el simulador en el tablero. El estado queda solo en ese navegador. En el servidor, las mismas
+vistas están en `/`, `/comercio` y `/admin`, y en modo demo una franja superior permite saltar
+entre ellas.
 
 ## Catálogo
 
@@ -86,16 +90,24 @@ src/
 
 ## Recorrido del comprador
 
-1. **Catálogo y carrito** (`/`, `/carrito`).
-2. **Datos de entrega** (`/checkout`): CP, domicilio o retiro, contacto, aviso de privacidad y un
-   consentimiento **separado y opcional** para publicidad del comercio. No se cobra nada.
-3. **Búsqueda de comercio** (estado `buscando_comercio`): la página se actualiza sola. El cliente
-   no ve los intentos ni recibe correos por ellos.
-4. **Revisión** (estado `aceptado_por_comercio`): vendedor asignado (razón social, CUIT,
+El checkout muestra 4 pasos: Productos, Entrega, Revisión y datos, Cierre.
+
+1. **Catálogo y carrito** (`/`, `/carrito`): búsqueda, filtro por mascota (perro o gato) y
+   categoría, orden por nombre o precio, y disponibilidad según el inventario de los comercios
+   activos de la red.
+2. **Entrega** (`/checkout`): **solo** código postal, envío o retiro y un cupón opcional. No se
+   piden datos personales ni se cobra nada.
+3. **Búsqueda de comercio** (estado `buscando_comercio`): la página se actualiza sola. Los
+   candidatos ven solo productos, cantidades, CP y modalidad. El cliente no ve los intentos ni
+   recibe correos por ellos.
+4. **Revisión y datos** (estado `aceptado_por_comercio`): vendedor asignado (razón social, CUIT,
    condición de IVA, domicilio, contacto), productos y cantidades, precio final con envío, plazo
-   de entrega o retiro, medios de pago, garantía, cambios, arrepentimiento y atención. El stock
-   queda reservado durante `reservationMinutes`.
-5. **Confirmar y pagar**: con un procesador real se autoriza y captura el pago. **Solo si el
+   de entrega o retiro, medios de pago, factura, garantía, cambios, arrepentimiento y atención.
+   **Recién acá** se piden nombre, correo, teléfono, domicilio (solo si es envío) y DNI/CUIT
+   opcional, con el aviso de privacidad y un consentimiento **separado y opcional** para
+   publicidad. Los datos los recibe solo el comercio que aceptó (`saveBuyerDetails` rechaza
+   cualquier otro estado). El stock queda reservado durante `reservationMinutes`.
+5. **Cierre**: con un procesador real se autoriza y captura el pago. **Solo si el
    procesador lo confirma**, el pedido pasa a `confirmado`. Hoy no hay procesador: con
    `pendiente` el pedido queda en `aceptado_por_comercio` con pago `integracion_pendiente` y no
    se confirma. Al confirmar (solo con captura real) se descuenta el stock, se habilita la
@@ -106,8 +118,11 @@ src/
    marcados como simulados.
 6. **Seguimiento**: `enviado` o `listo_para_retiro`, y luego `entregado`. La factura la informa el comercio.
 
-Si ningún comercio puede tomar el pedido, se cancela con `sin_comercio_disponible`, sin cobro y
-con un único aviso. Como el pago ocurre **después** de que un comercio aceptó y reservó stock, no
+Si ningún comercio puede tomar el pedido, se cancela con `sin_comercio_disponible` y se informa
+**en pantalla**, sin cobro. Como no hay datos personales todavía, no se envía correo. El comprador
+puede dejar **opcionalmente** un correo para un único aviso si aparece una alternativa, solo si
+hay un proveedor de correo verificado (`Mailer.verified`); hoy no lo hay, así que la pantalla dice
+que el aviso no está disponible y no guarda el correo. Ese correo nunca se comparte con comercios. Como el pago ocurre **después** de que un comercio aceptó y reservó stock, no
 hay cargos por pedidos que nadie puede cumplir. Si el pedido deja de estar disponible entre la
 autorización y la captura, se anula la autorización. Las devoluciones de dinero nunca se
 simulan: quedan en `devolucion_pendiente`.
