@@ -2,7 +2,8 @@
 
 Fecha: 2026-12-02. Repositorio `tomimaratea/cancat-tienda`, rama `feat/tienda-red-comercios`
 (PR #1). Este informe responde a la especificación revisada de Tomi. **No es un dictamen legal
-ni contable.** No se desplegó ni publicó nada a partir de esa especificación.
+ni contable.** La demo navegable se volvió a publicar el 2026-12-02 a pedido explícito de Tomi; no hay
+ningún despliegue de la aplicación.
 
 **Punto de partida.** El proyecto es el código de este repositorio. La referencia visual
 (https://claude.ai/artifact/GgfDV65ePUzn4eDGbEAu3D) es la demo navegable que sale de este mismo
@@ -32,7 +33,7 @@ En esta revisión:
 | `src/config/defaults.ts` | Fuentes legales vigentes del arrepentimiento y requisito de horario de atención (Disp. 954/2025, art. 6). |
 | `src/server.ts` | Pasa `DEMO_MODE` al selector de pagos. |
 | `src/db/catalog-cancat.ts`, `schema.sql`, `index.ts`, `seed.ts` | Catálogo con 18 productos reales de CanCat (precios de referencia). Columnas `category`, `image_url` y `source_url`, con migración para bases ya creadas. |
-| `test/*.ts` | Procesador falso **solo en tests** para probar autorizar, capturar y anular. Tests del modo demo (`demo_completada`, stock intacto, sin factura, correo y pantalla sin "confirmada"), de las guardas de transición y del catálogo. 43 tests. |
+| `test/*.ts` | Procesador falso **solo en tests** para probar autorizar, capturar y anular. Tests del modo demo (`demo_completada`, stock intacto, sin factura, correo y pantalla sin "confirmada"), de las guardas de transición y del catálogo, de los datos pedidos recién tras la aceptación y de que el comercio no ve el correo. 48 tests. |
 | `docs/revision-legal-y-fiscal.md`, `docs/logistica.md`, `README.md` | Normas vigentes con enlaces, semántica de pagos y catálogo. |
 
 Ya existía de iteraciones anteriores, sin cambios de fondo:
@@ -223,7 +224,7 @@ Detalle en `docs/revision-legal-y-fiscal.md`. Resumen:
 del PR, enlazada en su descripción):
 
 - `npx tsc --noEmit -p .` sin errores.
-- `npx vitest run`: 43 tests pasan. Cubren:
+- `npx vitest run`: 48 tests pasan. Cubren:
   - flujo completo con procesador de prueba;
   - reintentos por rechazo, sin stock y vencimiento;
   - un solo correo;
@@ -236,8 +237,12 @@ del PR, enlazada en su descripción):
   - rechazo de pago;
   - arrepentimiento sin login;
   - puntaje sin volumen ni precio de reventa;
-  - cupones y catálogo.
-- `npm run build:demo` genera la demo localmente (no se publicó).
+  - cupones y catálogo;
+  - datos personales pedidos recién con un comercio que aceptó, retiro sin domicilio, pantalla
+    sin comercio y aviso de alternativa no disponible sin correo verificado;
+  - la vista y el HTML del comercio no incluyen el correo del comprador.
+- `npm run build:demo` genera la demo; antes de publicarla la abrí en Chromium y cargó sin
+  errores de consola.
 
 **No comprobado o con límites:**
 
@@ -247,6 +252,6 @@ del PR, enlazada en su descripción):
 - Los centroides de CP son aproximados.
 - La base es SQLite con un proceso único.
 - Los precios del catálogo son de referencia.
-- La demo publicada **no** se actualizó con estos cambios, porque la especificación pide no
-  publicar. Muestra una versión anterior que todavía presenta el cierre de la demo como
-  "compra confirmada" y descuenta stock; el código de este PR ya no lo hace.
+- La demo publicada (https://claude.ai/artifact/GgfDV65ePUzn4eDGbEAu3D) se actualizó el
+  2026-12-02 con el código del commit `ff346c4` de este PR. Todo corre en el navegador con datos
+  ficticios: no cobra, no factura y no envía correos.
