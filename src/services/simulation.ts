@@ -87,6 +87,8 @@ export async function simulateScenario(ctx: Ctx, n = 30, days = 14, seed = 42) {
   const pick = <T>(xs: T[]) => xs[Math.floor(rnd() * xs.length)];
   const products = all<any>(ctx.db, 'SELECT id FROM products WHERE active = 1').map((p) => p.id);
   const cps = all<any>(ctx.db, 'SELECT code FROM postal_codes').map((p) => p.code);
+  // El comprador ficticio le dicta su código de entrega al comercio.
+  const codeOf = (oid: string) => get<any>(ctx.db, 'SELECT delivery_code FROM orders WHERE id = ?', oid)?.delivery_code as string | undefined;
   const startOffset = clock.offsetMs;
   clock.offsetMs = startOffset - days * 86400_000;
   const step = (days * 24 * 60) / n;
@@ -153,12 +155,12 @@ export async function simulateScenario(ctx: Ctx, n = 30, days = 14, seed = 42) {
         summary.faltasEntrega++;
         later(t1 + 30, () => { registerIssue(ctx, { orderId: id, kind: 'falta_entrega', reasonCode: code, detail: 'Intento de entrega fallido (simulado)', by: `comercio:${m}`, byMerchant: true }); });
       }
-      if (ownFleet) later(doneAt, () => merchantUpdateFulfillment(ctx, m, id, 'entregado'));
+      if (ownFleet) later(doneAt, () => merchantUpdateFulfillment(ctx, m, id, 'entregado', undefined, undefined, codeOf(id)));
     } else {
       const t1 = 60 + rnd() * 240;
       later(t1, () => merchantUpdateFulfillment(ctx, m, id, 'listo_para_retiro'));
       doneAt = t1 + 120 + rnd() * 1200;
-      later(doneAt, () => merchantUpdateFulfillment(ctx, m, id, 'entregado'));
+      later(doneAt, () => merchantUpdateFulfillment(ctx, m, id, 'entregado', undefined, undefined, codeOf(id)));
     }
     const x = rnd();
     if (x < 0.22) {

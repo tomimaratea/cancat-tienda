@@ -103,6 +103,7 @@ export const DEFAULT_ISSUE_REASONS: IssueReasonDef[] = [
   R('reserva_vencida_sin_pago', 'El comprador no completó el pago a tiempo', 'comprador', ['cancelacion'], { system: true }),
   R('pago_rechazado', 'Pago rechazado', 'a_determinar', ['cancelacion'], { system: true }),
   R('sin_comercio_disponible', 'Ningún comercio disponible para el pedido', 'cancat', ['cancelacion'], { system: true }),
+  R('comprador_informa_no_recibido', 'El comprador informa un problema con la entrega', 'a_determinar', ['falta_entrega'], { system: true }),
   R('error_cancat', 'Error de CanCat o de la plataforma', 'cancat', ['rechazo', 'cancelacion', 'falta_entrega']),
   R('fuerza_mayor', 'Fuerza mayor (clima, corte de servicios, etc.)', 'fuerza_mayor', ['rechazo', 'cancelacion', 'falta_entrega']),
   R('otro', 'Otro motivo documentado', 'a_determinar', ['rechazo', 'cancelacion', 'falta_entrega', 'faltante', 'reclamo'], { detail: true }),

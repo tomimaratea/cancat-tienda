@@ -22,6 +22,10 @@ export function migrate(db: DB): DB {
   const ocols = new Set((db.prepare('PRAGMA table_info(orders)').all() as { name: string }[]).map((c) => c.name));
   if (!ocols.has('is_simulation')) db.exec('ALTER TABLE orders ADD COLUMN is_simulation INTEGER NOT NULL DEFAULT 0');
   if (!ocols.has('demo_completed_at')) db.exec('ALTER TABLE orders ADD COLUMN demo_completed_at TEXT');
+  for (const [c, def] of [['delivery_code', 'TEXT'], ['delivery_code_failures', 'INTEGER NOT NULL DEFAULT 0'], ['delivery_verified_by', 'TEXT'],
+    ['delivery_verification_note', 'TEXT'], ['buyer_confirmed_at', 'TEXT'], ['buyer_problem_at', 'TEXT']] as const) {
+    if (!ocols.has(c)) db.exec(`ALTER TABLE orders ADD COLUMN ${c} ${def}`);
+  }
   if (!ocols.has('cancel_reason_code')) db.exec('ALTER TABLE orders ADD COLUMN cancel_reason_code TEXT');
   const acols = new Set((db.prepare('PRAGMA table_info(assignment_attempts)').all() as { name: string }[]).map((c) => c.name));
   for (const c of ['responsible', 'reviewed_by', 'reviewed_at', 'review_note']) if (!acols.has(c)) db.exec(`ALTER TABLE assignment_attempts ADD COLUMN ${c} TEXT`);

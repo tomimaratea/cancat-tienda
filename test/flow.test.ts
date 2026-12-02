@@ -194,7 +194,7 @@ describe('privacidad', () => {
     expect(() => merchantReportInvoice(ctx, a.merchant_id, id, 'B', '00001-00000001')).toThrow(/demostración/);
     const o = order(ctx, id);
     merchantUpdateFulfillment(ctx, a.merchant_id, id, o.delivery_method === 'envio' ? 'enviado' : 'listo_para_retiro');
-    merchantUpdateFulfillment(ctx, a.merchant_id, id, 'entregado');
+    merchantUpdateFulfillment(ctx, a.merchant_id, id, 'entregado', undefined, undefined, order(ctx, id).delivery_code);
     const evs = all<any>(ctx.db, "SELECT data_json AS detail FROM order_events WHERE order_id = ? AND to_status IN ('enviado','listo_para_retiro','entregado')", id);
     expect(evs.length).toBe(2);
     for (const e of evs) expect(e.detail).toMatch(/simulado/);

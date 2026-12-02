@@ -18,7 +18,7 @@ describe('botón de arrepentimiento', () => {
     const ctx = setup();
     const { id, publicCode, merchantId } = await confirmed(ctx);
     merchantUpdateFulfillment(ctx, merchantId, id, 'enviado');
-    merchantUpdateFulfillment(ctx, merchantId, id, 'entregado');
+    merchantUpdateFulfillment(ctx, merchantId, id, 'entregado', undefined, undefined, order(ctx, id).delivery_code);
     ctx.clock.advanceMinutes(60 * 24 * 3);
     const r = await requestWithdrawal(ctx, { orderCode: publicCode, fullName: 'Compradora', email: 'COMPRADORA@ejemplo.invalid' });
     expect(r.ok).toBe(true);
@@ -38,7 +38,7 @@ describe('botón de arrepentimiento', () => {
     const ctx = setup();
     const { id, publicCode, merchantId } = await confirmed(ctx);
     merchantUpdateFulfillment(ctx, merchantId, id, 'enviado');
-    merchantUpdateFulfillment(ctx, merchantId, id, 'entregado');
+    merchantUpdateFulfillment(ctx, merchantId, id, 'entregado', undefined, undefined, order(ctx, id).delivery_code);
     ctx.clock.advanceMinutes(60 * 24 * 11);
     const r = await requestWithdrawal(ctx, { orderCode: publicCode, fullName: 'Compradora', email: 'compradora@ejemplo.invalid' });
     expect(r.ok).toBe(true);

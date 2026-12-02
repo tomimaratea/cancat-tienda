@@ -5,6 +5,7 @@ import { CANCEL_REASON, INVOICE_STATUS, ORDER_STATUS, PAYMENT_STATUS } from '../
 import { offerNext, releaseReservations } from './assignment.js';
 import { logEvent, money, newCode, newId, newToken, queueEmailOnce, transition } from './core.js';
 import { registerIssue, resolveReason } from './issues.js';
+import { checkDeliveryCode, newDeliveryCode } from './delivery.js';
 import { getActiveConfig } from './scores.js';
 import { DemoPaymentGateway } from '../integrations/payments.js';
 
@@ -356,6 +357,7 @@ async function finalizeConfirmedOrder(ctx: Ctx, order: any) {
     transition(ctx, orderId, ORDER_STATUS.CONFIRMADO, 'cliente', {
       confirmed_at: nowIso,
       delivery_due_at: due,
+      delivery_code: newDeliveryCode(),
       invoice_status: INVOICE_STATUS.PENDIENTE_EMISION,
     });
   });
@@ -389,6 +391,7 @@ async function completeDemoOrder(ctx: Ctx, order: any) {
     transition(ctx, orderId, ORDER_STATUS.DEMO_COMPLETADA, 'cliente', {
       demo_completed_at: nowIso,
       delivery_due_at: deliveryDue(ctx, order, m),
+      delivery_code: newDeliveryCode(),
       invoice_status: INVOICE_STATUS.NO_CORRESPONDE,
     }, { simulado: true, efectos: 'sin pago, sin consumo de stock, sin factura' });
   });
@@ -559,9 +562,17 @@ export function merchantUpdateFulfillment(
   action: 'enviado' | 'listo_para_retiro' | 'entregado' | 'cancelar',
   note?: string,
   reasonCode?: string,
+  deliveryCode?: string,
 ) {
   // Una cancelación del comercio exige un motivo estructurado (se valida antes de cambiar nada).
   if (action === 'cancelar') resolveReason(ctx, 'cancelacion', reasonCode ?? '', note, { byMerchant: true });
+  // El código se valida fuera de la transacción para que los intentos fallidos queden registrados.
+  let verified = false;
+  if (action === 'entregado') {
+    const pre = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ? AND assigned_merchant_id = ?', orderId, merchantId);
+    if (!pre) throw new PaymentFlowError('Pedido inexistente');
+    verified = checkDeliveryCode(ctx, pre, deliveryCode, `comercio:${merchantId}`);
+  }
   tx(ctx.db, () => {
     const o = get<any>(ctx.db, 'SELECT * FROM orders WHERE id = ? AND assigned_merchant_id = ?', orderId, merchantId);
     if (!o) throw new PaymentFlowError('Pedido inexistente');
@@ -581,7 +592,11 @@ export function merchantUpdateFulfillment(
       if (o.delivery_method !== 'retiro') throw new PaymentFlowError('El pedido es con envío.');
       transition(ctx, orderId, ORDER_STATUS.LISTO_PARA_RETIRO, actor, {}, { nota: note ?? null, ...sim });
     } else if (action === 'entregado') {
-      transition(ctx, orderId, ORDER_STATUS.ENTREGADO, actor, { delivered_at: ctx.clock.now().toISOString() }, { nota: note ?? null, ...sim });
+      // La entrega la confirma el código que el comprador le dicta a quien entrega.
+      transition(ctx, orderId, ORDER_STATUS.ENTREGADO, actor, {
+        delivered_at: ctx.clock.now().toISOString(),
+        delivery_verified_by: verified ? 'codigo_comprador' : null,
+      }, { nota: note ?? null, verificacion: verified ? 'codigo_comprador' : 'sin_codigo', ...sim });
     } else {
       // Cancelación por el comercio después de confirmada: devolución a gestionar (no se simula
       // ningún reintegro). Cuenta en su puntaje solo si el motivo es responsabilidad del comercio;

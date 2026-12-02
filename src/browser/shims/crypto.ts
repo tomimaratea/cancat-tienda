@@ -18,3 +18,11 @@ export function createHash(): never {
 export function timingSafeEqual(): never {
   throw new Error('timingSafeEqual no disponible en la demo del navegador');
 }
+// Entero uniforme en [min, max) con rechazo para evitar sesgo de módulo.
+export function randomInt(min: number, max: number): number {
+  const range = max - min;
+  const limit = Math.floor(0x100000000 / range) * range;
+  const buf = new Uint32Array(1);
+  do crypto.getRandomValues(buf); while (buf[0] >= limit);
+  return min + (buf[0] % range);
+}

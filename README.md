@@ -161,6 +161,10 @@ Por cada intento, `offerNext` evalúa todos los comercios y guarda la corrida co
   responsabilidad del comercio cuenta en su puntaje**; un rechazo por causa ajena tampoco cuenta
   como oferta. CanCat reclasifica cada caso con una nota de evidencia (`/admin/incidencias`) y
   queda auditado en `order_events`.
+- **Verificación de la entrega**: el comprador ve un código de 4 dígitos en su pedido. Si entrega
+  el propio comercio, solo puede marcar "entregado" con ese código (5 errores la bloquean y la
+  registra CanCat con evidencia). Si entrega el operador logístico, lo informa su seguimiento. El
+  comprador puede confirmar la recepción o informar un problema, que queda "a determinar".
 - **Orden**: banda de puntaje (`equivalenceBandPoints`), luego **rotación** (menos pedidos
   aceptados en `rotationWindowDays` y asignación más antigua primero), luego cercanía. A mayor
   puntaje, banda más alta y oferta antes; dentro de la misma banda se reparte. Todo esto pasa

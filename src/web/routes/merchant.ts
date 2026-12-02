@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { RESPONSIBLES } from '../../config/defaults.js';
 import { listReasons } from '../../services/issues.js';
+import { deliveredByMerchant, VERIFICATION_LABEL } from '../../services/delivery.js';
 import { Ctx } from '../../context.js';
 import { all, get } from '../../db/index.js';
 import { STATUS_LABEL } from '../../domain/states.js';
@@ -113,6 +114,7 @@ export function merchantRoutes(ctx: Ctx): Router {
     const v = merchantOrderView(ctx, m.id, req.params.id);
     if (!v) return res.status(404).send(page('Pedido', html`<p>Pedido no encontrado.</p>`));
     const cancelReasons = listReasons(ctx, { kind: 'cancelacion', forMerchant: true });
+    const byMerchant = deliveredByMerchant(ctx, req.params.id);
     const { order, items, buyer, invoice } = v;
     const msg = req.query.msg ? [String(req.query.msg)] : undefined;
     res.send(page(`Pedido ${order.public_code}`, html`<p><a href="/comercio/panel">← Panel</a></p>
@@ -132,11 +134,17 @@ export function merchantRoutes(ctx: Ctx): Router {
         : html`<p class="muted">Los datos del comprador se comparten cuando la compra queda confirmada.</p>`}</div>
       ${buyer ? html`
       <div class="card"><h2>Entrega</h2>
+        ${order.status === 'entregado' ? html`<p class="ok">Entregado ${fmtDate(order.delivered_at)}${order.delivery_verified_by ? html` · ${VERIFICATION_LABEL[order.delivery_verified_by] ?? order.delivery_verified_by}` : ' · sin verificación'}.</p>` : html`
         <form method="post" action="/comercio/pedidos/${order.id}/estado" style="display:flex;flex-wrap:wrap;gap:8px">
           ${order.delivery_method === 'envio' ? html`<button name="action" value="enviado">Marcar enviado</button>` : html`<button name="action" value="listo_para_retiro">Listo para retirar</button>`}
-          <button name="action" value="entregado">Marcar entregado</button>
         </form>
-        <details style="margin-top:12px"><summary>No puedo cumplir este pedido</summary>
+        ${byMerchant ? html`<form method="post" action="/comercio/pedidos/${order.id}/estado" class="row" style="align-items:end;margin-top:10px">
+          <input type="hidden" name="action" value="entregado">
+          <div style="width:180px"><label for="deliveryCode" style="margin-top:0">Código de entrega</label><input id="deliveryCode" name="deliveryCode" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></div>
+          <button>Marcar entregado</button></form>
+        <p class="small muted">Pedile al comprador el código de 4 dígitos que ve en su pedido${order.delivery_method === 'retiro' ? ' cuando retire' : ' al entregar'}. Sin ese código no se puede marcar como entregado.</p>`
+        : html`<p class="small muted">Envío por operador logístico: la entrega la informa su seguimiento.</p>`}`}
+        ${['entregado', 'cancelado'].includes(order.status) ? '' : html`<details style="margin-top:12px"><summary>No puedo cumplir este pedido</summary>
         <form method="post" action="/comercio/pedidos/${order.id}/estado" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px">
           <input type="hidden" name="action" value="cancelar">
           <div style="flex:1;min-width:220px"><label for="cancel-code">Motivo</label><select id="cancel-code" name="reasonCode" required>
@@ -144,7 +152,7 @@ export function merchantRoutes(ctx: Ctx): Router {
           <div style="flex:1;min-width:220px"><label for="cancel-note">Detalle</label><input id="cancel-note" name="note"></div>
           <button class="secondary">Cancelar el pedido</button>
         </form>
-        <p class="small muted">Si la causa no es tuya (comprador, operador logístico, fuerza mayor), no cuenta en tu puntaje: CanCat la revisa con la evidencia del caso.</p></details></div>
+        <p class="small muted">Si la causa no es tuya (comprador, operador logístico, fuerza mayor), no cuenta en tu puntaje: CanCat la revisa con la evidencia del caso.</p></details>`}</div>
       ${order.is_simulation ? html`<div class="card"><h2>Factura</h2><p>No corresponde: pedido de demostración, sin venta.</p></div>` : html`<div class="card"><h2>Factura</h2>
         ${invoice?.invoice_number ? html`<p>Informada: ${invoice.invoice_type} ${invoice.invoice_number} (${fmtDate(invoice.informed_at)}). No verificada por CanCat.</p>` : html`<p>Emití la factura desde tu sistema de facturación y luego informala acá.</p>`}
         <form method="post" action="/comercio/pedidos/${order.id}/factura" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
@@ -157,7 +165,7 @@ export function merchantRoutes(ctx: Ctx): Router {
     const a = String(req.body.action);
     if (!['enviado', 'listo_para_retiro', 'entregado', 'cancelar'].includes(a)) return res.redirect(303, `/comercio/pedidos/${req.params.id}`);
     try {
-      merchantUpdateFulfillment(ctx, res.locals.merchant.id, req.params.id, a as any, String(req.body.note ?? '').trim() || undefined, req.body.reasonCode ? String(req.body.reasonCode) : undefined);
+      merchantUpdateFulfillment(ctx, res.locals.merchant.id, req.params.id, a as any, String(req.body.note ?? '').trim() || undefined, req.body.reasonCode ? String(req.body.reasonCode) : undefined, req.body.deliveryCode ? String(req.body.deliveryCode) : undefined);
       res.redirect(303, `/comercio/pedidos/${req.params.id}`);
     } catch (e: any) {
       res.redirect(303, `/comercio/pedidos/${req.params.id}?msg=${encodeURIComponent(e.message)}`);

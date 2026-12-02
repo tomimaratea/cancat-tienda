@@ -307,3 +307,45 @@ motivos, reclasificación, motivos configurables, efecto del puntaje en la asign
 insumos permitidos del puntaje y que el comprador no ve comercios ni puntajes); `npm run
 build:demo` y recorrido con Chromium a 1280 y 390 px sin desborde horizontal ni errores de
 consola. **No** se publicó la demo con estos cambios.
+
+## 8. Verificación de la entrega (2026-12-02)
+
+**Antes:** el comercio marcaba "entregado" con un botón y nadie lo comprobaba. Aceptar el pedido
+ya existía (en "Pedidos para aceptar"); lo que faltaba era verificar la entrega.
+
+**Ahora:**
+
+- **Código de entrega.** Cada pedido confirmado tiene un código de 4 dígitos que solo ve el
+  comprador en la página de su pedido. Cuando entrega el propio comercio (envío propio o
+  retiro en el local), solo puede marcar "entregado" ingresando ese código. Cada código
+  incorrecto queda registrado (`codigo_entrega_incorrecto`); a los 5 errores se bloquea y la
+  entrega solo la puede registrar CanCat.
+- **Envío por operador logístico.** El comercio no la marca: la informa el seguimiento del
+  operador. En la demo ese operador es simulado y queda rotulado así.
+- **Comprador.** Ve su código, puede tocar "Recibí mi pedido" y puede informar "No lo recibí o
+  hubo un problema". Ese aviso abre un reclamo y registra una falta de entrega con responsable
+  **a determinar**: no baja el puntaje del comercio hasta que CanCat la reclasifique con
+  evidencia.
+- **CanCat.** La ficha del pedido muestra cómo se verificó la entrega (código del comprador,
+  operador, CanCat con evidencia o sin verificación), si el comprador confirmó o informó un
+  problema y los códigos fallidos. Puede registrar la entrega con una nota de evidencia
+  obligatoria. La lista de pedidos muestra la verificación en la columna Entrega.
+
+| Parte | Archivos |
+| --- | --- |
+| Código, bloqueo, confirmación y reporte | `src/services/delivery.ts`, `src/services/orders.ts`, `src/services/assignment.ts`, `src/db/index.ts`, `src/config/defaults.ts` |
+| Pantallas | `src/web/routes/store.ts`, `src/web/routes/merchant.ts`, `src/web/routes/admin.ts`, `src/browser/shims/crypto.ts` |
+| Simulador | `src/services/simulation.ts` |
+
+**Límites:** el código prueba que quien entregó habló con el comprador, no que el paquete
+estaba completo; los faltantes siguen por reclamo. No hay foto, firma ni geolocalización. En
+producción, el comprador necesita recibir el código también por correo o mensaje (hoy no hay
+proveedor de correo conectado). Los pedidos anteriores a este cambio no tienen código y quedan
+"sin verificación". Hay que definir con el abogado y en el contrato con los comercios qué vale
+como prueba de entrega y qué pasa si el comprador no confirma.
+
+**Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 71 tests (5 nuevos en
+`test/delivery.test.ts`: código incorrecto y bloqueo, código correcto, entrega del operador,
+confirmación y reporte del comprador sin penalizar, y las pantallas); `npm run build:demo` y
+recorrido con Chromium a 1280 y 390 px sin desborde horizontal ni errores de consola. **No** se
+publicó la demo con estos cambios.

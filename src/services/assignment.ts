@@ -328,7 +328,7 @@ export function advanceSimulatedShipments(ctx: Ctx): number {
         if (status === 'entregado') {
           const o = get<any>(ctx.db, 'SELECT status FROM orders WHERE id = ?', s.order_id);
           if (o?.status === ORDER_STATUS.ENVIADO) {
-            transition(ctx, s.order_id, ORDER_STATUS.ENTREGADO, `logistica:${ctx.logistics.name}`, { delivered_at: iso });
+            transition(ctx, s.order_id, ORDER_STATUS.ENTREGADO, `logistica:${ctx.logistics.name}`, { delivered_at: iso, delivery_verified_by: s.is_simulated ? 'operador_simulado' : 'operador' });
           }
         }
       });

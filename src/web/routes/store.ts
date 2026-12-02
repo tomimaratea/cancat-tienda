@@ -8,6 +8,7 @@ import {
   alternativeNoticeAvailable, alternativeNoticeRequest, BuyerInput, cancelBeforePayment, createOrderFromCart, customerOrderView,
   ensureCart, findOrderByToken, getCart, payAndConfirm, PaymentFlowError, requestAlternativeNotice, setCartItem, ValidationError,
 } from '../../services/orders.js';
+import { confirmReceipt, deliveredByMerchant, DeliveryError, reportDeliveryProblem, VERIFICATION_LABEL } from '../../services/delivery.js';
 import { activeCatalogFilters, networkStock as catalogNetworkStock, searchCatalog, Sort, SORTS } from '../../services/catalog.js';
 import { cfg, errorsBox, fmtDate, html, layout, raw, Raw, steps } from '../html.js';
 import { cookies, setCookie } from '../cookies.js';
@@ -297,6 +298,30 @@ export function storeRoutes(ctx: Ctx): Router {
     res.redirect(303, `/pedido/${l.o.public_code}?t=${l.token}${q}`);
   });
 
+  r.post('/pedido/:code/recibido', (req, res) => {
+    const l = loadOrder(req, res);
+    if (!l) return;
+    try {
+      confirmReceipt(ctx, l.o.id);
+      res.redirect(303, `/pedido/${l.o.public_code}?t=${l.token}&aviso=${encodeURIComponent('Gracias: registramos que recibiste el pedido.')}`);
+    } catch (e) {
+      if (!(e instanceof DeliveryError)) throw e;
+      res.redirect(303, `/pedido/${l.o.public_code}?t=${l.token}&msg=${encodeURIComponent(e.message)}`);
+    }
+  });
+
+  r.post('/pedido/:code/problema', async (req, res) => {
+    const l = loadOrder(req, res);
+    if (!l) return;
+    try {
+      const code = await reportDeliveryProblem(ctx, l.o.id, String(req.body.message ?? ''));
+      res.redirect(303, `/pedido/${l.o.public_code}?t=${l.token}&aviso=${encodeURIComponent(`Recibimos tu reclamo ${code}. CanCat lo revisa con el comercio y te responde.`)}`);
+    } catch (e) {
+      if (!(e instanceof DeliveryError)) throw e;
+      res.redirect(303, `/pedido/${l.o.public_code}?t=${l.token}&msg=${encodeURIComponent(e.message)}`);
+    }
+  });
+
   function orderPage(req: Request, orderId: string, token: string, opts: { errors?: string[]; values?: any; notice?: string } = {}) {
     const { order, items, buyer, seller, invoice } = customerOrderView(ctx, orderId);
     const S = ORDER_STATUS;
@@ -324,6 +349,23 @@ export function storeRoutes(ctx: Ctx): Router {
       </dl>
       <p class="small muted">${seller.trade_name} vende, factura y ${envio ? 'entrega' : 'prepara para retiro'} este pedido. CanCat opera la tienda y atiende tus consultas y reclamos.</p></section>` : '';
     const supportLine = html`<p class="small">¿Dudas? <a href="/ayuda?pedido=${order.public_code}">Atención al cliente CanCat</a></p>`;
+    const DELIVERY_STATES: string[] = [S.CONFIRMADO, S.DEMO_COMPLETADA, S.ENVIADO, S.LISTO_PARA_RETIRO, S.ENTREGADO];
+    const byMerchant = deliveredByMerchant(ctx, order.id);
+    const deliveryCard = !DELIVERY_STATES.includes(order.status) ? raw('') : html`<section class="card"><h2>Entrega</h2>
+      ${order.status !== S.ENTREGADO
+        ? byMerchant && order.delivery_code
+          ? html`<p>Tu código de entrega: <strong style="font-size:24px;letter-spacing:4px">${order.delivery_code}</strong></p>
+            <p class="small muted">Dáselo a quien te ${envio ? 'entregue el pedido' : 'entregue el pedido en el local'}, solo cuando lo tengas en la mano. Sin este código el vendedor no puede marcarlo como entregado.</p>`
+          : html`<p class="small muted">${envio ? 'Lo entrega un operador logístico: la entrega la confirma su seguimiento.' : 'Te avisamos cuando esté listo para retirar.'}</p>`
+        : html`<p>Entregado ${fmtDate(order.delivered_at)}.${order.delivery_verified_by ? html` <span class="small muted">${VERIFICATION_LABEL[order.delivery_verified_by] ?? ''}.</span>` : ''}</p>`}
+      ${order.buyer_confirmed_at ? html`<p class="ok">Confirmaste que lo recibiste.</p>`
+        : order.buyer_problem_at ? html`<p class="warn">Nos informaste un problema con la entrega: CanCat lo está revisando.</p>`
+          : html`${order.status === S.ENTREGADO ? html`<form method="post" action="/pedido/${order.public_code}/recibido"><input type="hidden" name="t" value="${token}"><button>Recibí mi pedido</button></form>` : ''}
+            ${order.status !== S.CONFIRMADO && order.status !== S.DEMO_COMPLETADA ? html`<details style="margin-top:10px"><summary>${order.status === S.ENTREGADO ? 'Tuve un problema con la entrega' : 'Tengo un problema con la entrega'}</summary>
+              <form method="post" action="/pedido/${order.public_code}/problema"><input type="hidden" name="t" value="${token}">
+              <label for="problem">¿Qué pasó?</label><textarea id="problem" name="message" required></textarea>
+              <p><button class="secondary">Informar a CanCat</button></p></form></details>` : ''}`}
+    </section>`;
     const secondaryLinks = html`<p class="row small"><a class="btn secondary" href="/ayuda?pedido=${order.public_code}">Consultas o reclamos</a><a class="link-quiet" href="/arrepentimiento?pedido=${order.public_code}">Botón de arrepentimiento</a></p>`;
 
     // Paso 3a: buscando comercio.
@@ -429,6 +471,7 @@ export function storeRoutes(ctx: Ctx): Router {
             <p>${order.status === S.DEMO_COMPLETADA ? 'Demo completada' : html`${STATUS_LABEL[order.status as keyof typeof STATUS_LABEL]} <span class="badge sim">simulado</span>`}</p>
             <dl class="kv"><dt>Pago</dt><dd>No se procesó ningún pago.</dd><dt>Factura</dt><dd>No corresponde: no hubo venta.</dd>
             <dt>${envio ? 'Envío' : 'Retiro'}</dt><dd>${order.delivery_estimate} <span class="badge sim">simulado</span></dd></dl></section>
+          ${deliveryCard}
           ${sellerCard}
           ${secondaryLinks}
         </div>
@@ -445,6 +488,7 @@ export function storeRoutes(ctx: Ctx): Router {
             ? html`El vendedor informó la factura ${invoice.invoice_type} ${invoice.invoice_number} (${fmtDate(invoice.informed_at)}).`
             : html`La emite ${seller?.legal_name}. Todavía no fue informada.`}</dd>
           <dt>Pago</dt><dd>${order.payment_status === 'capturado' ? html`Acreditado por el procesador (${order.payment_provider}).` : order.payment_status}</dd></dl></section>
+        ${deliveryCard}
         ${sellerCard}
         ${secondaryLinks}
       </div>

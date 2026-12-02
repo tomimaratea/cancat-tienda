@@ -11,6 +11,7 @@ import { resolveTicket } from '../../services/customer-care.js';
 import { IssueError, kindLabel, listReasons, reclassify, registerIssue, responsibleLabel, saveReason } from '../../services/issues.js';
 import { activeOpsFilters, DELIVERY_STATES, filterOrders, FILTER_KEYS, listIssueEvents, OpsFilters, parseOpsFilters, summarizeEvents, toQuery } from '../../services/ops-filters.js';
 import { explainScore } from '../../domain/scoring.js';
+import { DeliveryError, registerVerifiedDelivery, VERIFICATION_LABEL } from '../../services/delivery.js';
 import { getActiveConfig, recalculateAll, saveConfig } from '../../services/scores.js';
 import { dashboard, reasonLabel, referenceBusinesses } from '../../services/dashboard.js';
 import { simulateResponses, simulateScenario, SimulationError } from '../../services/simulation.js';
@@ -235,7 +236,7 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
       <div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Creado</th><th>Estado</th><th>Entrega</th><th>Comercio asignado</th><th>Motivos registrados</th><th>Pago</th><th>Total</th></tr></thead><tbody>
       ${shown.map((o) => html`<tr><td><a href="/admin/pedidos/${o.id}">${o.public_code}</a></td><td class="small">${fmtDate(o.created_at)}</td>
         <td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}${o.is_simulation ? html` <span class="badge sim">simulado</span>` : ''}</td>
-        <td class="small">${(DELIVERY_STATES as Record<string, string>)[o.delivery_state]}</td>
+        <td class="small">${(DELIVERY_STATES as Record<string, string>)[o.delivery_state]}${o.delivered_at ? html`<br><span class="${o.delivery_verified_by ? 'muted' : 'warn'}">${o.delivery_verified_by ? VERIFICATION_LABEL[o.delivery_verified_by] ?? o.delivery_verified_by : 'sin verificación'}</span>` : ''}${o.buyer_confirmed_at ? html`<br><span class="ok">comprador confirmó</span>` : ''}</td>
         <td>${o.trade_name ?? '-'}</td>
         <td class="small">${o.reasons.length ? o.reasons.map((c: string) => html`${reasonLabel(ctx, c)}<br>`) : '-'}</td>
         <td class="small">${o.payment_status}${o.payment_provider ? ` (${o.payment_provider})` : ''}</td><td>${money(o.amount_cents)}</td></tr>`)}
@@ -357,6 +358,12 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
       ${o.is_simulation ? html`<p class="notice small"><strong>Pedido de demostración (simulado).</strong> Sin pago, sin consumo de stock y sin factura.</p>` : ''}
       <p>Estado: <strong>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}</strong> ${o.cancel_reason ?? ''} · Pago: ${o.payment_status} · Factura: ${o.invoice_status} · Config v${o.config_version_id}</p>
       <p>Origen: <strong>${o.origin ?? 'directo'}</strong>${o.coupon_code ? html` · cupón ${o.coupon_code}: -${money(o.discount_cents)} (absorbe ${o.discount_funded_by})` : ''} · Subtotal ${money(o.subtotal_cents)} · Envío ${money(o.shipping_cents)} · Total ${money(o.total_cents)}</p>
+      <p>Entrega: ${o.delivered_at ? html`<strong>${fmtDate(o.delivered_at)}</strong> · ${o.delivery_verified_by ? VERIFICATION_LABEL[o.delivery_verified_by] ?? o.delivery_verified_by : html`<span class="warn">sin verificación</span>`}${o.delivery_verification_note ? ` (${o.delivery_verification_note})` : ''}` : 'pendiente'}
+        · Comprador: ${o.buyer_confirmed_at ? `confirmó la recepción ${fmtDate(o.buyer_confirmed_at)}` : o.buyer_problem_at ? html`<strong class="warn">informó un problema ${fmtDate(o.buyer_problem_at)}</strong>` : 'sin respuesta'}
+        ${o.delivery_code_failures ? html` · <span class="warn">${o.delivery_code_failures} intento(s) con código incorrecto</span>` : ''}</p>
+      ${o.status === 'enviado' || o.status === 'listo_para_retiro' ? html`<details class="card"><summary>Registrar la entrega con evidencia (CanCat)</summary>
+        <form method="post" action="/admin/pedidos/${o.id}/entrega"><label for="ev">Evidencia (p. ej. foto del remito, llamada al comprador)</label><textarea id="ev" name="nota" required></textarea><p><button class="secondary">Registrar entrega</button></p></form>
+        <p class="small muted">Usalo solo si el comercio no pudo usar el código (por ejemplo, se bloqueó) y verificaste la entrega por otro medio.</p></details>` : ''}
       ${shipment ? html`<p>Envío tercerizado: ${shipment.provider}${shipment.is_simulated ? ' (simulado)' : ''} · seguimiento ${shipment.tracking_code ?? '-'} · <strong>${shipment.status}</strong> · costo ${money(shipment.cost_cents)}</p>` : ''}
       <h2>Intentos de asignación</h2>
       <div class="tablewrap"><table><thead><tr><th>#</th><th>Comercio</th><th>Puntaje</th><th>Ofrecido</th><th>Plazo</th><th>Respuesta</th><th>Resultado</th><th>Motivo</th><th>Responsable</th><th>Tiempo de respuesta</th></tr></thead><tbody>
@@ -398,6 +405,16 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
   r.post('/pedidos/:id/avisar-alternativa', async (req, res) => {
     const out = await notifyAlternative(ctx, req.params.id, 'admin');
     res.redirect(303, `/admin/pedidos/${req.params.id}${out.ok ? '' : `?msg=${encodeURIComponent(out.message)}`}`);
+  });
+
+  r.post('/pedidos/:id/entrega', (req, res) => {
+    try {
+      registerVerifiedDelivery(ctx, req.params.id, String(req.body.nota ?? ''), 'admin');
+      res.redirect(303, `/admin/pedidos/${req.params.id}`);
+    } catch (e) {
+      if (!(e instanceof DeliveryError)) throw e;
+      res.redirect(303, `/admin/pedidos/${req.params.id}?msg=${encodeURIComponent(e.message)}`);
+    }
   });
 
   r.post('/pedidos/:id/incidente', (req, res) => {
