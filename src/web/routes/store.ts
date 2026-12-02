@@ -536,16 +536,16 @@ export function storeRoutes(ctx: Ctx): Router {
             <label class="inline"><input type="checkbox" name="termsAccepted" value="1" required ${raw(values.termsAccepted ? 'checked' : '')}>
               <span>Revisé el precio final y las condiciones, y acepto los <a href="/legales/terminos" target="_blank">términos y condiciones</a>.</span></label>
             <input type="hidden" name="cond" value="${conditionsKey(order)}">
+            ${isDemoGateway ? html`<p class="notice small">Esto es una demo: al continuar no se hace ninguna compra, no se cobra, no se descuenta stock y no se emite factura.</p>` : ''}
             <div class="pay-box" aria-label="Lo que vas a pagar">
-              ${sellerLine}
               <dl class="kv">
                 <dt>Precio final</dt><dd><strong>${money(order.total_cents)}</strong></dd>
                 <dt>${envio ? 'Envío' : 'Retiro'}</dt><dd>${money(order.shipping_cents ?? 0)}</dd>
                 <dt>Modalidad</dt><dd>${envio ? 'Envío a domicilio' : 'Retiro en local'}</dd>
                 <dt>Plazo</dt><dd>${order.delivery_estimate}</dd>
               </dl>
-              ${isDemoGateway ? html`<p class="notice small">Esto es una demo: al continuar no se hace ninguna compra, no se cobra, no se descuenta stock y no se emite factura.</p>` : ''}
-              <p style="margin:8px 0 0"><button class="block">${submitLabel}</button></p>
+              ${sellerLine}
+              <button class="block">${submitLabel}</button>
             </div>
             ${sellerCard}
           </form>

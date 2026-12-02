@@ -453,6 +453,9 @@ proporción configurable y validada, y el panel); demo construida y panel recorr
 
 ## 12. Respaldo de última instancia: CanCat vende directo (2026-12-02)
 
+> **Actualización (piloto):** por decisión de Tomi el respaldo queda **apagado por defecto**
+> (`cancatFallbackMinutes = 0`) y sigue configurable. Ver sección 13.
+
 Pedido de Tomi: si ningún comercio toma el pedido en un plazo corto, CanCat lo levanta para no
 perder la venta, **solo como última instancia**.
 
@@ -482,4 +485,99 @@ zona por radio, CanCat fuera del ranking, respaldo al agotarse los comercios, re
 minutos sin cargo al comercio, respaldo desactivado y CanCat sin stock); demo construida y panel
 recorrido con Chromium a 1280 y 390 px sin errores de consola. **No** se publicó la demo con estos
 cambios.
+
+## 13. Piloto controlado: correcciones (2026-12-02)
+
+Trabajo sobre el PR #1 a partir del último commit y de este informe. La regla de negocio no
+cambia: CanCat genera la demanda y atiende al comprador; el pet shop asignado vende, factura y
+prepara. El comprador no elige comercio ni ve los intentos; su correo queda en CanCat.
+
+**El piloto no está listo para cobrar.** El cobro real sigue bloqueado y hay bloqueos abiertos:
+ver `docs/checklist-salida-piloto.md`.
+
+### Cambios, por prioridad
+
+1. **Checkout.** Junto al botón de pago, en un recuadro: precio final, envío, modalidad, plazo y
+   «Vende y factura: [comercio] · Atención del pedido: CanCat». El vendedor se repite en el
+   resumen y en la confirmación (los datos fiscales completos siguen en letra chica). El
+   formulario lleva la huella de las condiciones mostradas; si cambian el vendedor, el precio, el
+   envío, la modalidad o el plazo antes de cobrar, no se cobra y se pide revisar y confirmar de
+   nuevo. Si el comercio cancela antes del cobro, se liberan las reservas y se busca otro
+   vendedor (el plazo de 5 minutos vuelve a empezar). Si ya se cobró, no se reasigna: se abre un
+   caso de atención y queda "devolución pendiente". «Comprar ahora» compra solo ese producto
+   (compra aparte; el carrito no cambia). Arrepentimiento y reclamos siguen accesibles sin
+   cuenta. Los textos legales siguen siendo borradores, no aprobados.
+2. **Asignación, stock y entrega.** Plazo total de 5 minutos para confirmar un comercio
+   (`assignmentTotalMinutes`); cada oferta vence a los 2 minutos o al final del plazo total, lo
+   que ocurra antes. Vencido el plazo, el pedido se cancela sin cargo y la página ofrece retiro
+   en local solo si hay un comercio que hoy puede prepararlo; el aviso por correo solo aparece si
+   hay un servicio de correo verificado; la entrega programada no existe y no se ofrece. La
+   espera dice «Estamos confirmando tu pedido con un comercio de tu zona que puede cumplirlo»
+   con el tiempo restante; ya no dice «preparando». Al aceptar se revalidan stock (inventario de
+   hasta 24 h, configurable), capacidad y cupo por franja; las reservas se liberan al cancelar o
+   vencer el pago; el carrito no se divide. **Capacidad:** son dos límites distintos y se
+   explican en la ficha del comercio: pedidos abiertos a la vez (`daily_capacity`) y cupo real
+   por franja (`orders_per_slot`, franjas de `capacitySlotHours` = 4 h), editable desde el
+   panel y auditado. **Peso y medidas por SKU** (columnas nuevas): la cotización del operador
+   usa peso facturable (real o volumétrico) y, sin peso y medidas, no hay cotización y el
+   comercio tercerizado no es elegible para envío. Los valores cargados son **simulados por
+   categoría** y están rotulados. Antes de cobrar se recotiza con el domicilio (que va solo al
+   operador, nunca a los comercios candidatos); si cambia el costo, se pide reconfirmar. Piedras
+   sanitarias y aglomerantes arrancan con retiro en local seleccionado.
+3. **Puntaje.** Ya resuelto en el commit anterior y verificado: entregas a tiempo sobre lo
+   entregado; pedidos con falla sobre el universo de pedidos que correspondía cumplir; un pedido
+   cuenta una vez aunque tenga varios eventos; faltantes una vez por pedido y motivo; muestra
+   visible; suavizado para comercios sin historial; casos sin responsable fuera del puntaje.
+   **Nuevo:** en Incidencias, cada caso sin responsable firme muestra plazo de revisión
+   (`issueReviewHours` = 48 h, configurable), revisor interno asignable y marca de vencido. Cada
+   reclasificación exige autor y evidencia y queda en un historial (`issue_reviews`) con fecha.
+   Cupo de arranque (1 de cada 10 pedidos por zona) verificado con sus tests; la asignación no
+   usa precio de reventa ni volumen mayorista.
+4. **Origen y referentes.** Códigos de origen (`origin_codes`: paseador, adiestrador,
+   peluquería, barrio) separados de los cupones: no cambian el precio. Se usan como enlace
+   `/r/CÓDIGO` (destino del QR), `?origen=CÓDIGO` o escritos en el checkout (este último tiene
+   prioridad). Un solo referente por pedido; una recompra que vuelve a entrar por el enlace o el
+   código cuenta de nuevo. Tablero en **Origen**: iniciados, confirmados, entregados, devueltos,
+   entregas a tiempo y mediana del tiempo de confirmación, por origen, comercio o producto.
+   Lista de primeras compras entregadas y no devueltas para revisar referidos, sin recompensas
+   automáticas. **Comisiones** (paseadores y adiestradores): porcentaje general configurable y
+   propio por referente; cada pedido guarda el porcentaje vigente al comprar. Base: productos
+   cobrados, neto de descuento, IVA (21 % general, a validar), envío y devoluciones. Estados:
+   pendiente hasta la entrega y el cierre del plazo de devolución (10 días), liquidable, pagada
+   (registro manual con referencia) o anulada (cancelación o devolución total). Devoluciones
+   parciales y totales se registran desde el pedido y ajustan la base. Resumen de liquidación
+   mensual para revisión manual; no se transfiere dinero; los pedidos simulados no se pueden
+   marcar como pagados. La comisión la paga CanCat; el pet shop sigue cobrando y facturando.
+5. **Checklist de salida.** `docs/checklist-salida-piloto.md`: cada bloqueo con quién decide y
+   qué prueba lo cierra, incluidos el tratamiento fiscal y laboral de las comisiones.
+
+### Pruebas ejecutadas
+
+- `npx tsc --noEmit -p .`: sin errores.
+- `npx vitest run`: **106 tests, todos pasan** (18 nuevos en `test/pilot.test.ts` y
+  `test/referrals.test.ts`, más ajustes en `test/web.test.ts`). Casos pedidos: reintentos que
+  respetan el plazo total; stock vencido y reserva liberada; cambio de vendedor y de condiciones
+  antes de pagar; cobro ya hecho que se deriva a atención; reclamo duplicado que no castiga
+  doble; caso "a determinar" fuera del puntaje; revisor, vencimiento a 48 h e historial;
+  cupo por franja al aceptar y editable desde el panel; sin peso y medidas no hay envío por
+  operador; referido cuya compra se devuelve (sale de la lista y la comisión se anula); recompra
+  atribuida; liquidación sin doble pago. El caso "comercio nuevo que recibe oportunidades y
+  luego sale del cupo" ya estaba cubierto en `test/onboarding.test.ts` y sigue pasando.
+- Recorrido en celular (Chromium, iPhone 13) con el servidor en modo demo y dos comercios: el
+  comprador entra por el enlace de un paseador, usa «Comprar ahora», ve la espera sin
+  candidatos; el primer comercio rechaza por stock; el segundo acepta dentro del plazo total; el
+  comprador ve al nuevo vendedor junto al botón, completa la demo y ve al vendedor en la
+  confirmación; arrepentimiento y ayuda abren sin cuenta; CanCat ve los dos intentos, el pedido
+  atribuido con 5 % fijado, Origen, Referentes, Incidencias y el cupo por franja. Sin errores de
+  consola. También se construyó la demo navegable y se probó «Comprar ahora» en ella.
+
+### Qué no se hizo o queda abierto
+
+- No se hizo merge, no se publicó la demo y no se activó ningún cobro ni integración real.
+- La imagen del QR no se genera en el panel: sumar la librería necesaria no fue aprobado en esta
+  sesión. El panel muestra el enlace al que debe apuntar el QR.
+- No hay geocodificación del domicilio: la recotización usa el mismo destino aproximado del
+  código postal hasta que haya un operador real.
+- Revisores y quien registra devoluciones escriben su nombre a mano (no hay usuarios
+  individuales todavía).
 

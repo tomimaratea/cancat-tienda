@@ -151,8 +151,12 @@
 | Factura | El comercio informa el comprobante a mano, sin verificación | Verificación del comprobante o integración |
 | Correo | Cola local sin envío | Proveedor transaccional y dominio |
 | Correo del comprador | Queda en CanCat; el comercio no lo ve | Validación de abogado y contador del circuito de factura y atención; cualquier excepción, explícita, informada y limitada |
-| CanCat como vendedor directo (respaldo) | Configurable, hoy a los 20 min; datos legales y depósito `PENDIENTE` | Validación legal y fiscal; datos de facturación, depósito e inventario reales |
+| CanCat como vendedor directo (respaldo) | Apagado por defecto (`cancatFallbackMinutes = 0`), configurable; datos legales y depósito `PENDIENTE` | Validación legal y fiscal; datos de facturación, depósito e inventario reales |
 | Datos legales de CanCat | `PENDIENTE` en `src/config/defaults.ts` | Razón social, CUIT, domicilio, casilla y horario de atención |
 | Autenticación de comercios | Solo demo, sin contraseña | Usuarios por comercio |
 | Política de cambios comerciales | `PENDIENTE` | Definición comercial |
 | Conservación de datos | `PENDIENTE` | Plazo según asesoramiento |
+| Comisiones de referentes | Cálculo y liquidación mensual para revisión manual; sin transferencias; % de demostración | Tratamiento fiscal (cómo factura el referente, retenciones, IVA por producto) con el contador; contrato de referido y aspecto laboral con el abogado |
+| Operador logístico y peso y medidas | Operador simulado; peso y medidas simulados por categoría | Contrato del operador; datos del fabricante por SKU; geocodificación del domicilio |
+
+El listado completo de bloqueos, con quién decide y qué prueba cierra cada uno, está en `docs/checklist-salida-piloto.md`.

@@ -125,7 +125,7 @@ td,th{font-variant-numeric:tabular-nums}
 @media (max-width:560px){.added-toast .actions{width:100%}.added-toast .actions .btn{flex:1}}
 .back-link{margin:4px 0 8px;font-weight:600}.back-link a{text-decoration:none;display:inline-flex;align-items:center;min-height:44px}.back-link a:hover{text-decoration:underline}
 .buy-box{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
-.pay-box{border:2px solid var(--brand);border-radius:12px;padding:12px 14px;margin:16px 0 8px;background:var(--card)}.pay-box .kv{margin:6px 0}
+.pay-box{border:2px solid var(--brand);border-radius:12px;padding:12px 14px;margin:16px 0 8px;background:var(--card)}.pay-box .kv{margin:0 0 10px;grid-template-columns:max-content 1fr!important;gap:2px 12px}.pay-box .seller-line{margin:0 0 10px}
 .seller-line{margin:0 0 8px;font-size:16px;line-height:1.4}.seller-line strong{color:var(--ink)}
 @media (max-width:560px){.pay-box{margin-left:-6px;margin-right:-6px}.seller-line{font-size:15px}}
 [id^="p-"]{scroll-margin-top:120px}
