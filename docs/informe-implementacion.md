@@ -133,10 +133,18 @@ No verifiqué ninguna integración real porque no existe ninguna.
 - **No verificado:** que esa base esté bajo control de CanCat. Hoy no hay ningún despliegue ni
   base gestionada por CanCat conectada. Falta decidir dónde se aloja, quién la administra,
   cifrado en reposo, copias de seguridad, plazo de conservación y acceso del personal.
-- **Decisiones pendientes:** si el comercio necesitara el correo del comprador para concretar la
-  venta (por ejemplo, para enviar la factura), hoy no se le comparte; la factura podría llegar por
-  CanCat. Y el consentimiento de promociones quedó como "CanCat envía promociones del comercio
-  vendedor, sin compartir el correo": requiere validación legal.
+- **Decisión de negocio (Tomi, 2026-12-02):** el correo queda en CanCat y **no se comparte con
+  el comercio**. CanCat centraliza las comunicaciones del pedido y, si el circuito lo permite,
+  le hace llegar al comprador la factura emitida por el vendedor. Hoy ese reenvío no está
+  implementado: el comercio informa el comprobante a mano y no hay integración de correo
+  verificada.
+- **Validación previa a operar con pedidos reales (pendiente de revisión profesional):** abogado
+  y contador tienen que confirmar si ese circuito sirve para la facturación y la atención al
+  comprador, o si alguna comunicación exige compartir el correo con el vendedor. Si hiciera
+  falta, tiene que ser una **excepción explícita, informada al comprador y limitada a ese
+  uso**. El código no la habilita.
+- **También a validar:** el consentimiento de promociones quedó como "CanCat envía promociones
+  del comercio vendedor, sin compartir el correo".
 
 ## 4. Datos y configuraciones reales que faltan
 
@@ -189,7 +197,11 @@ Detalle en `docs/revision-legal-y-fiscal.md`. Resumen:
   - inscripción de bases;
   - consentimiento de publicidad y su revocación;
   - plazos de conservación;
-  - transferencias a proveedores.
+  - transferencias a proveedores;
+  - **correo del comprador:** la decisión es que queda en CanCat y no se comparte con el
+    comercio. Confirmar antes de operar que ese circuito alcanza para la atención y las
+    comunicaciones del pedido, o si alguna exige compartirlo; en ese caso, solo como
+    excepción explícita, informada al comprador y limitada a ese uso.
 
   El aviso de privacidad es un borrador y no se presenta como eximente de responsabilidad.
 - **Abogado: precio de reventa y programa mayorista** (Ley 27.442 de Defensa de la Competencia).
@@ -201,6 +213,9 @@ Detalle en `docs/revision-legal-y-fiscal.md`. Resumen:
 
   Además: retenciones y percepciones del procesador, IIBB por jurisdicción, régimen del
   agregador de pagos si CanCat cobra por cuenta de terceros, y verificación de comprobantes.
+  También, antes de operar: si es válido que la factura del vendedor le llegue al comprador por
+  CanCat sin que el comercio tenga su correo, o si la facturación exige compartirlo (en ese
+  caso, excepción explícita, informada y limitada a ese uso).
 
 ## 6. Limitaciones y comprobaciones
 

@@ -90,6 +90,12 @@
   opcional y desmarcada. Hay que confirmar que alcanza y cómo se revoca.
 - Plazos de conservación, transferencias internacionales según los proveedores de nube,
   correo y pagos, y medidas de seguridad.
+- **Correo del comprador (validar antes de operar con pedidos reales).** Decisión de negocio:
+  el correo queda en CanCat y no se comparte con el comercio; CanCat centraliza las
+  comunicaciones y, si el circuito lo permite, le hace llegar al comprador la factura del
+  vendedor. Confirmar si ese circuito sirve para la atención al comprador o si alguna
+  comunicación exige compartir el correo. Si hiciera falta, debe ser una excepción explícita,
+  informada al comprador y limitada a ese uso. El código hoy no la habilita.
 
 ## Para el contador
 
@@ -109,6 +115,10 @@
   y **Convenio Multilateral** si se opera en varias jurisdicciones.
 - **Programa mayorista:** tratamiento de descuentos y bonificaciones por volumen.
 - Precios "IVA incluido": confirmar la leyenda y su cálculo.
+- **Entrega de la factura sin compartir el correo (validar antes de operar).** El vendedor
+  factura, pero no recibe el correo del comprador: CanCat se lo haría llegar. Confirmar si eso
+  es válido para la facturación electrónica o si exige compartir el correo con el comercio; en
+  ese caso, solo como excepción explícita, informada al comprador y limitada a ese uso.
 
 ## Decisiones de negocio que bloquean la operación real
 
@@ -117,6 +127,7 @@
 | Procesador de pagos | `pendiente` (no cobra) o `demo` (simulado) | Elegir procesador con autorización y captura diferida y split; titular del cobro; credenciales |
 | Factura | El comercio informa el comprobante a mano, sin verificación | Verificación del comprobante o integración |
 | Correo | Cola local sin envío | Proveedor transaccional y dominio |
+| Correo del comprador | Queda en CanCat; el comercio no lo ve | Validación de abogado y contador del circuito de factura y atención; cualquier excepción, explícita, informada y limitada |
 | Datos legales de CanCat | `PENDIENTE` en `src/config/defaults.ts` | Razón social, CUIT, domicilio, casilla y horario de atención |
 | Autenticación de comercios | Solo demo, sin contraseña | Usuarios por comercio |
 | Política de cambios comerciales | `PENDIENTE` | Definición comercial |
