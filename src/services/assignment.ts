@@ -5,6 +5,7 @@ import { CANCEL_REASON, ORDER_STATUS, PAYMENT_STATUS } from '../domain/states.js
 import { addMinutes, logEvent, money, queueEmailOnce, transition } from './core.js';
 import { ActiveConfig, currentScore, getConfigVersion } from './scores.js';
 import { IssueError, resolveReason } from './issues.js';
+import { decideOnboarding, OnboardingDecision } from './onboarding.js';
 
 const OPEN_ASSIGNED = [ORDER_STATUS.ACEPTADO_POR_COMERCIO, ORDER_STATUS.CONFIRMADO, ORDER_STATUS.DEMO_COMPLETADA, ORDER_STATUS.LISTO_PARA_RETIRO];
 
@@ -119,12 +120,17 @@ export async function offerNext(ctx: Ctx, orderId: string): Promise<OfferResult>
 
     const evals = evaluateMerchantsForOrder(ctx, orderId, active);
     const ranked = rankCandidates(evals);
-    const chosen = attempts < active.cfg.maxAttempts ? ranked[0] : undefined;
+    // Regla de arranque: solo en la primera oferta del pedido. El ranking general no cambia:
+    // si a este pedido le toca el turno, el comercio nuevo elegido va primero y el resto sigue igual.
+    const arranque: OnboardingDecision | null = attempts === 0 ? decideOnboarding(ctx, order, evals, active.cfg) : null;
+    const onboardingPick = arranque?.elegido ? ranked.find((e) => e.merchantId === arranque.elegido) : undefined;
+    const chosen = attempts < active.cfg.maxAttempts ? onboardingPick ?? ranked[0] : undefined;
+    const offerReason = onboardingPick && chosen === onboardingPick ? 'arranque' : 'ranking';
     const runRes = run(
       ctx.db,
       'INSERT INTO assignment_runs (order_id, run_at, config_version_id, evaluation_json, selected_merchant_id) VALUES (?, ?, ?, ?, ?)',
       orderId, now.toISOString(), active.id,
-      JSON.stringify({ intentos_previos: attempts, max_intentos: active.cfg.maxAttempts, candidatos: evals }),
+      JSON.stringify({ intentos_previos: attempts, max_intentos: active.cfg.maxAttempts, candidatos: evals, arranque, motivo_oferta: offerReason }),
       chosen?.merchantId ?? null,
     );
 
@@ -134,13 +140,13 @@ export async function offerNext(ctx: Ctx, orderId: string): Promise<OfferResult>
     }
     const a = run(
       ctx.db,
-      `INSERT INTO assignment_attempts (order_id, merchant_id, run_id, attempt_number, score_snapshot_id, offered_at, deadline_at, outcome)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pendiente')`,
+      `INSERT INTO assignment_attempts (order_id, merchant_id, run_id, attempt_number, score_snapshot_id, offered_at, deadline_at, outcome, offer_reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pendiente', ?)`,
       orderId, chosen.merchantId, Number(runRes.lastInsertRowid), attempts + 1, chosen.scoreSnapshotId,
-      now.toISOString(), addMinutes(now, active.cfg.offerTimeoutMinutes).toISOString(),
+      now.toISOString(), addMinutes(now, active.cfg.offerTimeoutMinutes).toISOString(), offerReason,
     );
     // Evento interno: el cliente no ve intentos individuales ni recibe correos por ellos.
-    logEvent(ctx, orderId, 'oferta_a_comercio', 'sistema', { merchant_id: chosen.merchantId, intento: attempts + 1 });
+    logEvent(ctx, orderId, 'oferta_a_comercio', 'sistema', { merchant_id: chosen.merchantId, intento: attempts + 1, motivo: offerReason });
     return { kind: 'offered', attemptId: Number(a.lastInsertRowid), merchantId: chosen.merchantId };
   });
   if (result.kind === 'no_merchant') await notifyNoMerchant(ctx, orderId);

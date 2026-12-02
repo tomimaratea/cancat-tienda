@@ -11,6 +11,7 @@ import { resolveTicket } from '../../services/customer-care.js';
 import { IssueError, kindLabel, listReasons, reclassify, registerIssue, responsibleLabel, saveReason } from '../../services/issues.js';
 import { activeOpsFilters, DELIVERY_STATES, filterOrders, FILTER_KEYS, listIssueEvents, OpsFilters, parseOpsFilters, summarizeEvents, toQuery } from '../../services/ops-filters.js';
 import { explainScore } from '../../domain/scoring.js';
+import { OFFER_REASON, onboardingConfig, onboardingSummary } from '../../services/onboarding.js';
 import { DeliveryError, registerVerifiedDelivery, VERIFICATION_LABEL } from '../../services/delivery.js';
 import { getActiveConfig, recalculateAll, saveConfig } from '../../services/scores.js';
 import { dashboard, reasonLabel, referenceBusinesses } from '../../services/dashboard.js';
@@ -366,8 +367,8 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
         <p class="small muted">Usalo solo si el comercio no pudo usar el código (por ejemplo, se bloqueó) y verificaste la entrega por otro medio.</p></details>` : ''}
       ${shipment ? html`<p>Envío tercerizado: ${shipment.provider}${shipment.is_simulated ? ' (simulado)' : ''} · seguimiento ${shipment.tracking_code ?? '-'} · <strong>${shipment.status}</strong> · costo ${money(shipment.cost_cents)}</p>` : ''}
       <h2>Intentos de asignación</h2>
-      <div class="tablewrap"><table><thead><tr><th>#</th><th>Comercio</th><th>Puntaje</th><th>Ofrecido</th><th>Plazo</th><th>Respuesta</th><th>Resultado</th><th>Motivo</th><th>Responsable</th><th>Tiempo de respuesta</th></tr></thead><tbody>
-      ${attempts.map((a) => html`<tr><td>${a.attempt_number}</td><td>${a.trade_name}</td><td>${a.score ?? '-'}</td><td>${fmtDate(a.offered_at)}</td><td>${fmtDate(a.deadline_at)}</td><td>${fmtDate(a.responded_at)}</td><td>${a.outcome}</td><td>${reasonLabel(ctx, a.reason_code)}${a.reason ? html`<br><span class="small muted">${a.reason}</span>` : ''}</td>
+      <div class="tablewrap"><table><thead><tr><th>#</th><th>Comercio</th><th>Por qué se le ofreció</th><th>Puntaje</th><th>Ofrecido</th><th>Plazo</th><th>Respuesta</th><th>Resultado</th><th>Motivo</th><th>Responsable</th><th>Tiempo de respuesta</th></tr></thead><tbody>
+      ${attempts.map((a) => html`<tr><td>${a.attempt_number}</td><td>${a.trade_name}</td><td class="small">${OFFER_REASON[(a.offer_reason ?? 'ranking') as keyof typeof OFFER_REASON] ?? a.offer_reason}</td><td>${a.score ?? '-'}</td><td>${fmtDate(a.offered_at)}</td><td>${fmtDate(a.deadline_at)}</td><td>${fmtDate(a.responded_at)}</td><td>${a.outcome}</td><td>${reasonLabel(ctx, a.reason_code)}${a.reason ? html`<br><span class="small muted">${a.reason}</span>` : ''}</td>
         <td>${a.outcome === 'aceptado' || a.outcome === 'pendiente' ? '-' : respBadge(a.responsible ?? 'comercio')}</td>
         <td>${a.responded_at ? `${Math.round((Date.parse(a.responded_at) - Date.parse(a.offered_at)) / 60000)} min` : '-'}</td></tr>`)}
       </tbody></table></div>
@@ -433,20 +434,25 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
 
   r.get('/comercios', (_req, res) => {
     const ms = all<any>(ctx.db, 'SELECT * FROM merchants ORDER BY trade_name');
+    const cfgNow = getActiveConfig(ctx).cfg;
+    const ob0 = onboardingConfig(cfgNow);
     const snaps = new Map(
       all<any>(ctx.db, 'SELECT s.* FROM merchant_score_snapshots s WHERE s.id IN (SELECT MAX(id) FROM merchant_score_snapshots GROUP BY merchant_id)').map((s) => [s.merchant_id, s]),
     );
     res.send(page('Comercios', html`<h1>Comercios asociados</h1>
+      <p class="small muted">Regla de arranque: ${ob0.every ? `1 de cada ${ob0.every} pedidos de cada zona se ofrece primero a un comercio nuevo elegible (con stock confirmado, cobertura y plazo); si hay varios, rotan.` : 'desactivada.'} Un comercio deja de ser nuevo al llegar a ${ob0.threshold} ofertas con resultado evaluable (entregas y rechazos, vencimientos o cancelaciones atribuibles al local).</p>
       <form method="post" action="/admin/comercios/recalcular"><button class="secondary">Recalcular puntajes</button></form>
-      <div class="tablewrap"><table><thead><tr><th>Comercio</th><th>Datos legales</th><th>Estado</th><th>Cobertura</th><th>Puntaje</th><th>Programa (no afecta asignación)</th></tr></thead><tbody>
+      <div class="tablewrap"><table><thead><tr><th>Comercio</th><th>Datos legales</th><th>Estado</th><th>Cobertura</th><th>Puntaje</th><th>Oportunidades</th><th>Programa (no afecta asignación)</th></tr></thead><tbody>
       ${ms.map((m) => {
         const s = snaps.get(m.id);
+        const ob = onboardingSummary(ctx, m.id, cfgNow);
         const cps = all<any>(ctx.db, 'SELECT postal_code FROM merchant_coverage WHERE merchant_id = ?', m.id).map((c) => c.postal_code).join(', ');
         return html`<tr><td><a href="/admin/comercios/${m.id}">${m.trade_name}</a>${m.is_demo ? html` <span class="badge sim">ficticio</span>` : ''}</td>
           <td class="small">${m.legal_name}<br>${m.cuit} · ${m.iva_condition}<br>${m.legal_address}</td>
           <td><form method="post" action="/admin/comercios/${m.id}/estado"><select name="status" aria-label="Estado">${['pendiente_alta', 'activo', 'suspendido', 'baja'].map((st) => html`<option ${st === m.status ? 'selected' : ''}>${st}</option>`)}</select> <button class="secondary">Guardar</button></form></td>
           <td class="small">${cps}<br>Radio ${m.coverage_radius_km} km · Capacidad ${m.daily_capacity}/día</td>
           <td>${s ? html`${s.score}<br><span class="small muted">${fmtDate(s.computed_at)}</span>` : '-'}</td>
+          <td class="small">${ob.opportunities} ofertas${ob.arranque ? ` (${ob.arranque} por arranque)` : ''}<br>${ob.isNew ? html`<span class="badge">Nuevo</span> ${ob.evaluable.total}/${ob.threshold} evaluables` : html`Compite por puntaje`}</td>
           <td class="small">${m.wholesale_tier ?? '-'} · ${money(m.wholesale_volume_12m_cents)}</td></tr>`;
       })}
       </tbody></table></div>`));
@@ -464,6 +470,14 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
     }
     res.redirect(303, '/admin/comercios');
   });
+
+  const onboardingBlock = (merchantId: string, cfg: any) => {
+    const ob = onboardingSummary(ctx, merchantId, cfg);
+    const e = ob.evaluable;
+    return html`<p class="small">${ob.isNew ? html`<strong>Nuevo:</strong> ${e.total} de ${ob.threshold} ofertas evaluables. Además del ranking general, puede recibir pedidos por la regla de arranque.` : html`<strong>Compite por puntaje</strong> como los demás (${e.total} ofertas evaluables, umbral ${ob.threshold}).`}</p>
+      <p class="small">Oportunidades recibidas: ${ob.opportunities} (${ob.ranking} por ranking general, ${ob.arranque} por arranque).</p>
+      <p class="small muted">Evaluables: ${e.delivered} entregas, ${e.attributableRejections} rechazos o vencimientos atribuibles, ${e.attributableCancellations} cancelaciones atribuibles${e.history ? `, ${e.history} del historial previo` : ''}. No cuentan fallas de CanCat, del comprador ni de la logística externa.</p>`;
+  };
 
   r.get('/comercios/:id', (req, res) => {
     const m = get<any>(ctx.db, 'SELECT * FROM merchants WHERE id = ?', req.params.id);
@@ -505,7 +519,9 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
         <h3>Cómo influye en la asignación</h3>
         ${m.status !== 'activo' ? html`<p class="small warn">Estado ${m.status}: hoy no recibe ofertas, aunque tenga puntaje.</p>` : ''}
         <p class="small">Solo entre comercios elegibles para cada pedido (cobertura, stock completo y actualizado, capacidad, modalidad). Banda de ${active.cfg.equivalenceBandPoints} puntos: este comercio está en la banda ${band} (${band! * active.cfg.equivalenceBandPoints} a ${(band! + 1) * active.cfg.equivalenceBandPoints} puntos). Los comercios de bandas más altas reciben la oferta antes (${higherBands} hoy); dentro de la misma banda (${sameBand.length ? sameBand.map((x) => x.trade_name).join(', ') : 'ningún otro'}) se rota por pedidos aceptados recientes y antigüedad de la última asignación. Puntaje mínimo para ser elegible: ${active.cfg.minScore}.</p>
-        <p class="small muted">No usa precio de reventa ni volumen de compra mayorista.</p>` : html`<p class="muted">Sin cálculos todavía.</p>`}</div>
+        <p class="small muted">No usa precio de reventa ni volumen de compra mayorista.</p>` : html`<p class="muted">Sin cálculos todavía.</p>`}
+        <h3>Comercio nuevo y oportunidades</h3>
+        ${onboardingBlock(m.id, active.cfg)}</div>
       <div class="card"><h2>Datos y operación</h2><p class="small">${m.legal_name} · CUIT ${m.cuit} · ${m.iva_condition}<br>${m.legal_address}</p>
         <p class="small">Envío: ${m.offers_delivery ? `sí, ${money(m.shipping_cost_cents)}, ${m.delivery_days_min}-${m.delivery_days_max} días hábiles` : 'no'} · Retiro: ${m.offers_pickup ? `sí, ${m.pickup_ready_hours} h` : 'no'} · Capacidad diaria: ${m.daily_capacity}</p>
         <p class="small">Capacitaciones ${comp?.trainings_completed ?? 0}/${comp?.trainings_required ?? 0} · Auditoría de marca ${comp?.brand_audit_items_passed ?? 0}/${comp?.brand_audit_items_total ?? 0} (${fmtDate(comp?.audited_at)})${comp?.evidence_note ? ` · ${comp.evidence_note}` : ''}</p>
@@ -523,8 +539,8 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
           <td class="small">${e.responsible === 'comercio' ? 'Sí' : e.pendingReview ? 'No (a revisar por CanCat)' : 'No'}</td></tr>`)}
       </tbody></table></div><p class="small"><a href="/admin/incidencias?comercio=${m.id}">Ver y filtrar todas en Incidencias</a></p>` : html`<p class="muted">Sin faltas registradas en la ventana.</p>`}
       <h2>Historial de asignaciones</h2>
-      ${attempts.length ? html`<div class="tablewrap"><table><thead><tr><th>Ofrecido</th><th>Pedido</th><th>Intento</th><th>Orden en la corrida</th><th>Puntaje al ofrecer</th><th>Resultado</th><th>Motivo</th><th>Responsable</th></tr></thead><tbody>
-        ${attempts.map((a) => html`<tr><td class="small">${fmtDate(a.offered_at)}</td><td><a href="/admin/pedidos/${a.order_id}">${a.public_code}</a></td><td>${a.attempt_number}</td><td>${rankOf(a)}</td><td>${a.snap_score ?? '-'}</td>
+      ${attempts.length ? html`<div class="tablewrap"><table><thead><tr><th>Ofrecido</th><th>Pedido</th><th>Intento</th><th>Por qué se le ofreció</th><th>Orden en la corrida</th><th>Puntaje al ofrecer</th><th>Resultado</th><th>Motivo</th><th>Responsable</th></tr></thead><tbody>
+        ${attempts.map((a) => html`<tr><td class="small">${fmtDate(a.offered_at)}</td><td><a href="/admin/pedidos/${a.order_id}">${a.public_code}</a></td><td>${a.attempt_number}</td><td class="small">${a.offer_reason === 'arranque' ? 'Arranque (comercio nuevo)' : 'Ranking general'}</td><td>${rankOf(a)}</td><td>${a.snap_score ?? '-'}</td>
           <td>${a.outcome}</td><td class="small">${reasonLabel(ctx, a.reason_code)}</td><td>${a.outcome === 'aceptado' || a.outcome === 'pendiente' ? '-' : respBadge(a.responsible ?? 'comercio')}</td></tr>`)}
       </tbody></table></div>` : html`<p class="muted">Todavía no recibió ofertas.</p>`}
       <h2>Historial de puntajes</h2><div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Puntaje</th><th>Config</th></tr></thead><tbody>${snaps.slice(0, 15).map((x) => html`<tr><td class="small">${fmtDate(x.computed_at)}</td><td>${x.score}</td><td>v${x.config_version_id}</td></tr>`)}</tbody></table></div>

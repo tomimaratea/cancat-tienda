@@ -144,6 +144,13 @@ export interface AssignmentConfig {
   maxInventoryAgeHours: number;
   /** Minutos que se reserva el stock aceptado mientras el cliente completa el pago. */
   reservationMinutes: number;
+  /**
+   * Regla de arranque: 1 de cada N pedidos de cada zona se ofrece primero a un comercio nuevo
+   * elegible. 0 la desactiva. No cambia el ranking general.
+   */
+  newMerchantOfferEvery: number;
+  /** Ofertas con resultado evaluable a partir de las cuales el comercio deja de ser nuevo. */
+  newMerchantThresholdOffers: number;
 }
 
 export const DEFAULT_ASSIGNMENT_CONFIG: AssignmentConfig = {
@@ -171,6 +178,8 @@ export const DEFAULT_ASSIGNMENT_CONFIG: AssignmentConfig = {
   maxAttempts: 5,
   maxInventoryAgeHours: 72,
   reservationMinutes: 30,
+  newMerchantOfferEvery: 10,
+  newMerchantThresholdOffers: 10,
 };
 
 /**

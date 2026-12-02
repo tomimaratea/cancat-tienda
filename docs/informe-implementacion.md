@@ -405,3 +405,47 @@ sobre la espera de la demo); demo construida y recorrida con Chromium a 1280 y 3
 desborde ni errores de consola.
 **No** se publicó la demo con estos cambios.
 
+## 11. Primeros pedidos para comercios nuevos (2026-12-02)
+
+Pedido de Tomi: una regla de arranque que no cambia el ranking general.
+
+- **Regla.** En cada zona (la localidad del código postal), 1 de cada `newMerchantOfferEvery`
+  pedidos (hoy 10; 0 la desactiva) se ofrece primero a un comercio nuevo **elegible**: los mismos
+  controles que el ranking (activo, cobertura del código postal, stock completo y actualizado,
+  modalidad, logística que puede cotizar el plazo, capacidad del día y puntaje mínimo). Solo se
+  aplica en la primera oferta del pedido.
+- **Rotación.** Si hay varios nuevos elegibles, va el que menos ofertas de arranque recibió y,
+  a igualdad, el que la recibió hace más tiempo.
+- **Sin demora.** Si a un pedido le toca el turno y no hay ningún nuevo elegible, en la misma
+  corrida se ofrece al primero del ranking general. Si el nuevo rechaza o no responde, el pedido
+  sigue con el ranking general (en ese caso sí corre su plazo de respuesta, como con cualquier
+  comercio).
+- **Nuevo.** Un comercio es nuevo hasta acumular `newMerchantThresholdOffers` (hoy 10) ofertas
+  con resultado evaluable: entregas, rechazos o vencimientos atribuibles al local y cancelaciones
+  atribuibles al local. No cuentan las causas de CanCat, del comprador, de la logística externa,
+  de fuerza mayor ni las "a determinar". Si el comercio tiene historial previo cargado, suma sus
+  entregas y sus ofertas no aceptadas a tiempo (ese historial no distingue responsables).
+- **Panel.** La lista de comercios muestra las oportunidades de cada uno (cuántas por arranque)
+  y si es nuevo (con su avance hacia el umbral) o ya compite por puntaje. La ficha detalla los
+  evaluables y el historial de asignaciones dice por qué se le ofreció cada pedido; el detalle
+  del pedido también. Cada corrida guarda la decisión (`arranque` en `assignment_runs`).
+
+Archivos: `src/services/onboarding.ts` (nuevo), `src/services/assignment.ts`,
+`src/config/defaults.ts`, `src/domain/scoring.ts` (validación), `src/db/schema.sql`
+(`zone_order_counters`), `src/db/index.ts` (`assignment_attempts.offer_reason`),
+`src/web/routes/admin.ts`, `test/onboarding.test.ts`.
+
+**Observación:** el puntaje de un comercio sin historial arranca en el valor neutro (suavizado
+bayesiano), así que un nuevo ya puede recibir ofertas por el ranking general. La regla de arranque
+le garantiza un piso de oportunidades aunque esté en una banda más baja.
+
+**Decisiones abiertas:** si la zona debe ser la localidad, el código postal o un radio; si el
+turno que no se pudo usar debería pasar al pedido siguiente (hoy no se acumula).
+
+**Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 82 tests (7 nuevos en
+`test/onboarding.test.ts`: un local sin historial recibe la oferta en el décimo pedido de la zona,
+si rechaza sigue el ranking, sin stock nunca entra y el pedido no se demora, rotación entre dos
+nuevos, solo cuentan los resultados atribuibles y al llegar al umbral compite por puntaje,
+proporción configurable y validada, y el panel); demo construida y panel recorrido con Chromium a
+1280 y 390 px sin desborde ni errores de consola. **No** se publicó la demo con estos cambios.
+

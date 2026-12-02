@@ -27,6 +27,10 @@
 - **Criterios de puntuación y asignación:** que estén en el contrato, sean objetivos y
   verificables (los pesos están en `src/config/defaults.ts`), y definir cómo se notifican los
   cambios y cómo puede el comercio pedir revisión de un incumplimiento que se le atribuyó.
+- **Regla de arranque para comercios nuevos:** 1 de cada 10 pedidos por zona (configurable) se
+  ofrece primero a un comercio nuevo elegible hasta que acumule 10 ofertas evaluables. Conviene
+  que figure en el contrato junto con los criterios de asignación, para que sea transparente y
+  pareja para todos los comercios.
 - Estándares de marca y capacitación auditables, con evidencia.
 - **Motivos y responsables de las faltas:** el catálogo de motivos (`/admin/motivos`) define qué
   cuenta como responsabilidad del comercio (por ejemplo, capacidad agotada o falta de repartidor

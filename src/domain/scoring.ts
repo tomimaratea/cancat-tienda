@@ -142,6 +142,11 @@ export function validateConfig(cfg: AssignmentConfig): string[] {
   }
   if (!(cfg.prior >= 0 && cfg.prior <= 1)) errs.push('prior debe estar entre 0 y 1.');
   if (!(cfg.minScore >= 0 && cfg.minScore <= 100)) errs.push('minScore debe estar entre 0 y 100.');
+  // Regla de arranque (opcional en versiones guardadas antes de que existiera).
+  const every = cfg.newMerchantOfferEvery;
+  if (every !== undefined && !(Number.isInteger(every) && every >= 0)) errs.push('newMerchantOfferEvery debe ser un entero mayor o igual a 0 (0 la desactiva).');
+  const thr = cfg.newMerchantThresholdOffers;
+  if (thr !== undefined && !(Number.isInteger(thr) && thr >= 1)) errs.push('newMerchantThresholdOffers debe ser un entero mayor o igual a 1.');
   return errs;
 }
 
