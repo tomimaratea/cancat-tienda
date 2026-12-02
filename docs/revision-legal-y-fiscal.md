@@ -78,6 +78,11 @@
   agrega verificación de identidad. A validar por un abogado: si conviene usarla, cómo
   aplicar las excepciones a piedras, arenas y snacks abiertos, quién responde (CanCat o el
   comercio) y cómo se reintegra el dinero cuando haya procesador de pagos.
+- **Identidad del vendedor en letra chica.** Por decisión de negocio, la experiencia es "le
+  compro a CanCat": la derivación a un comercio no se explica en pantalla y los datos del
+  vendedor (razón social, CUIT, IVA, domicilio, contacto) aparecen en una línea de letra chica
+  junto a la aceptación de términos y en el cierre. Validar si eso alcanza como información
+  previa y si el operador (CanCat) debe figurar con más peso frente al consumidor.
 - Garantía legal (Ley 24.240, arts. 11 y siguientes): confirmar a qué productos aplica
   y qué texto mostrar.
 - Enlaces y leyendas obligatorias: autoridad de defensa del consumidor, datos del

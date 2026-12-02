@@ -207,7 +207,7 @@ ${header}
 <main id="contenido">${body}</main>
 ${buyerFooter ? `<footer><div class="in">
 <div><h2>Atención al cliente CanCat</h2><ul><li><a href="/ayuda">Consultas y reclamos</a></li><li>Correo: ${cfg(STORE_CONFIG.support.email)}</li><li>Horario: ${cfg(STORE_CONFIG.support.hours)}</li><li><a href="/arrepentimiento">Botón de arrepentimiento</a></li></ul></div>
-<div><h2>Cómo compramos</h2><p style="margin:0">${h(STORE_CONFIG.brand)} opera esta tienda. Vende, factura y entrega el comercio asociado que te mostramos antes de cerrar cada pedido. <a href="/legales/como-funciona">Cómo funciona</a></p></div>
+<div><h2>Comprar en ${h(STORE_CONFIG.brand)}</h2><p style="margin:0">Envío a domicilio o retiro en local. <a href="/legales/como-funciona">Cómo comprar</a></p></div>
 <div><h2>Legales</h2><ul><li><a href="/legales/terminos">Términos y condiciones</a></li><li><a href="/legales/privacidad">Privacidad</a></li><li><a href="/legales/cambios-y-devoluciones">Envíos, cambios y devoluciones</a></li><li><a href="${h(STORE_CONFIG.consumerAgencyUrl)}" rel="noopener" target="_blank">Defensa de las y los consumidores</a></li></ul>
 <p class="small" style="margin:8px 0 0">Operador: ${cfg(STORE_CONFIG.operator.legalName)} · CUIT ${cfg(STORE_CONFIG.operator.cuit)} · ${cfg(STORE_CONFIG.operator.address)}</p></div>
 </div></footer>` : ''}

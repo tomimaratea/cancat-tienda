@@ -82,7 +82,7 @@ describe('catálogo: filtro de precio combinado', () => {
     run(ctx.db, "UPDATE merchant_inventory SET updated_at = '2020-01-01T00:00:00.000Z' WHERE product_id = 'p-silica-lavanda-38'");
     expect(networkStock(ctx).get('p-silica-lavanda-38')).toBeUndefined();
     const res = await request(createApp(ctx)).get('/producto/p-silica-lavanda-38');
-    expect(res.text).toContain('Sin stock confirmado');
+    expect(res.text).toContain('Sin stock por ahora');
     // Nunca se muestran comercios al comprador.
     expect(res.text).not.toMatch(/Pet Shop Demo|Mascotería Demo/);
   });

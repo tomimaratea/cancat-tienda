@@ -372,3 +372,36 @@ Archivos: `src/web/routes/store.ts`, `src/web/html.ts`, `src/browser/main.ts`,
 **Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 73 tests (dos nuevos);
 demo construida y recorrida con Chromium a 1280 y 390 px sin desborde ni errores de consola.
 
+## 10. El comprador le compra a CanCat (2026-12-02)
+
+Decisión de Tomi: para el comprador, la compra es a CanCat. No hace falta explicarle en pantalla
+que se deriva el pedido a un comercio de la red. Los avisos por temas legales van en letra chica,
+en la factura o en los términos y condiciones.
+
+- **Espera:** "Estamos buscando un comercio para tu pedido" pasa a **"Estamos preparando tu
+  pedido"**, con el mismo indicador de carga.
+- **Por qué se quedaba cargando:** no era un error. La demo esperaba a que alguien aceptara la
+  oferta desde la vista Comercio, o a que venciera el plazo de 15 minutos. Ahora, **solo en modo
+  demo**, si nadie responde en 3 segundos el comercio ficticio acepta solo
+  (`STORE_CONFIG.demoAutoAcceptSeconds`; queda el evento `aceptacion_automatica_demo`, marcado
+  como simulado). Se puede seguir respondiendo a mano desde la vista Comercio.
+- **Textos del recorrido:** se quitaron las menciones a comercios y a la red en el catálogo
+  ("Disponible"), el carrito, la entrega ("Retiro en local", botón "Continuar"), la revisión ("Tu
+  pedido está listo para confirmar", "Reservamos tus productos"), los plazos de entrega, el
+  pedido cancelado, el pie de página y "Cómo comprar".
+- **Lo que se mantiene, en letra chica:** los datos de quien vende y factura (razón social,
+  CUIT, condición de IVA, domicilio y contacto) en una línea junto a la aceptación de los
+  términos y en el cierre del pedido; el detalle del modelo en los términos y condiciones y en
+  el aviso de privacidad; el texto del consentimiento opcional de promociones sigue diciendo que
+  son del vendedor, porque es un consentimiento y tiene que describir exactamente qué se acepta.
+
+**A validar por el abogado:** si informar la identidad del vendedor en letra chica antes de
+confirmar alcanza para la información previa obligatoria (Ley 24.240, art. 4; CCyC, arts. 1100
+y 1105 a 1116), y si el aviso de privacidad y los términos cubren que los datos de entrega los
+recibe el vendedor. Esto no es un dictamen.
+
+**Comprobado:** `npx tsc --noEmit -p .` sin errores; `npx vitest run` con 74 tests (uno nuevo
+para la aceptación automática de la demo); demo construida y recorrida con Chromium a 1280 y
+390 px (la aceptación automática llegó en unos 2 segundos), sin desborde ni errores de consola.
+**No** se publicó la demo con estos cambios.
+

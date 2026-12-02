@@ -27,7 +27,7 @@ describe('web', () => {
     expect(co.status).toBe(303);
     const orderUrl = co.headers.location as string;
     const waiting = await request(app).get(orderUrl);
-    expect(waiting.text).toMatch(/buscando un comercio/i);
+    expect(waiting.text).toMatch(/Estamos preparando tu pedido/);
     expect(get<any>(ctx.db, 'SELECT COUNT(*) n FROM order_buyers').n).toBe(0);
     expect(waiting.text).not.toMatch(/Pet Shop Demo|Mascotería|Veterinaria/); // el cliente no ve candidatos
 
@@ -40,7 +40,8 @@ describe('web', () => {
     await request(app).post(`/comercio/ofertas/${att.id}`).set('Cookie', mc).type('form').send({ decision: 'aceptar' });
 
     const review = await request(app).get(orderUrl);
-    expect(review.text).toMatch(/Un comercio aceptó tu pedido/);
+    expect(review.text).toMatch(/Tu pedido está listo para confirmar/);
+    expect(review.text).toMatch(/Vende y factura: .*CUIT/);
     expect(review.text).toMatch(/name="fullName"/);
     expect(review.text).toMatch(/name="streetAddress"/);
     expect(review.text).toMatch(/FICTICIO - DEMO/);
@@ -215,6 +216,21 @@ describe('web', () => {
     expect(cart.text).toContain('href="/?especie=gato&amp;orden=precio_asc">← Seguir comprando');
     const evil = await request(app).get('/carrito').set('Cookie', 'seguir=%2F%2Fevil.example');
     expect(evil.text).toContain('href="/">← Seguir comprando');
+  });
+
+  it('demo: si nadie responde, el comercio ficticio acepta solo a los pocos segundos', async () => {
+    const ctx = setup({ payments: new DemoPaymentGateway() });
+    const app = createApp(ctx, { adminToken: 'token-de-prueba' });
+    const add = await request(app).post('/carrito/agregar').type('form').send({ productId: 'p-silica-lavanda-38', quantity: 1 });
+    const co = await request(app).post('/checkout').set('Cookie', cookieFrom(add, 'cart')!).type('form').send({ deliveryMethod: 'envio', postalCode: 'B1623XYZ' });
+    const orderUrl = co.headers.location as string;
+    const first = await request(app).get(orderUrl);
+    expect(first.text).toMatch(/Estamos preparando tu pedido/);
+    ctx.clock.advanceMinutes(0.2);
+    const next = await request(app).get(orderUrl);
+    expect(next.text).toMatch(/Tu pedido está listo para confirmar/);
+    const ev = get<any>(ctx.db, "SELECT * FROM order_events WHERE type = 'aceptacion_automatica_demo'");
+    expect(JSON.parse(ev.data_json).simulado).toBe(true);
   });
 });
 

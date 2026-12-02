@@ -239,8 +239,8 @@ export async function respondToOffer(
     const estimate =
       order.delivery_method === 'envio'
         ? m.delivery_mode === 'tercerizada'
-          ? `Envío a domicilio por operador logístico contratado por el vendedor: dentro de las 24 a 48 horas hábiles desde la confirmación.`
-          : `Envío a domicilio con reparto propio del vendedor: entre ${m.delivery_days_min} y ${m.delivery_days_max} días hábiles desde la confirmación.`
+          ? `Llega dentro de las 24 a 48 horas hábiles desde la confirmación.`
+          : `Llega entre ${m.delivery_days_min} y ${m.delivery_days_max} días hábiles desde la confirmación.`
         : `Retiro en ${m.pickup_address}: listo dentro de ${m.pickup_ready_hours} horas desde la confirmación.`;
     run(ctx.db, "UPDATE assignment_attempts SET outcome = 'aceptado', reason = ?, responded_at = ? WHERE id = ?", reason ?? null, nowIso, attemptId);
     logEvent(ctx, order.id, 'oferta_respondida', `comercio:${merchantId}`, { merchant_id: merchantId, resultado: 'aceptado' });

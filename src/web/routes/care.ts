@@ -118,16 +118,15 @@ export function careRoutes(ctx: Ctx): Router {
       <li><strong>Cambios por otros motivos:</strong> ${PEND('política comercial a definir por CanCat y la red de comercios.')}</li>
     </ul>`)));
 
-  r.get('/legales/como-funciona', (_req, res) => res.send(page('Cómo funciona la venta', html`
-    <h1>Cómo funciona la venta</h1>
+  r.get('/legales/como-funciona', (_req, res) => res.send(page('Cómo comprar', html`
+    <h1>Cómo comprar</h1>
     <ol>
-      <li>Elegís productos y nos indicás tu código postal y si querés envío o retiro. Todavía no te pedimos datos personales.</li>
-      <li>Buscamos automáticamente un comercio de nuestra red que cubra tu zona, tenga los productos y pueda entregarlos.</li>
-      <li>Ese comercio confirma el pedido y su stock. Te mostramos quién es, el precio final, el costo y plazo de entrega, y recién ahí te pedimos tus datos, que solo recibe ese comercio.</li>
-      <li>Confirmás y pagás. Recién ahí se concreta la venta y te enviamos un único correo de confirmación.</li>
-      <li>Si ningún comercio puede tomarlo, te lo decimos en pantalla y no se cobra nada.</li>
+      <li>Elegí tus productos y agregalos al carrito.</li>
+      <li>Indicá tu código postal y si querés envío a domicilio o retiro en local.</li>
+      <li>Preparamos tu pedido y te mostramos el precio final y el plazo.</li>
+      <li>Completá tus datos y confirmá.</li>
     </ol>
-    <p>La asignación se basa en criterios operativos objetivos (cobertura, disponibilidad, cumplimiento de plazos, atención) y rota entre comercios de desempeño equivalente.</p>`)));
+    <p class="small muted">Los productos los vende, factura y entrega un comercio adherido a la red de CanCat, cuyos datos figuran al confirmar el pedido y en la factura. El comercio se asigna según cobertura, disponibilidad y cumplimiento. Más detalle en los <a href="/legales/terminos">términos y condiciones</a>.</p>`)));
 
   return r;
 }
