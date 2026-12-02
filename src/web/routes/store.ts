@@ -12,6 +12,7 @@ import {
 } from '../../services/orders.js';
 import { confirmReceipt, deliveredByMerchant, DeliveryError, reportDeliveryProblem, VERIFICATION_LABEL } from '../../services/delivery.js';
 import { activeCatalogFilters, networkStock as catalogNetworkStock, searchCatalog, Sort, SORTS } from '../../services/catalog.js';
+import { findOriginCode } from '../../services/referrals.js';
 import { cfg, errorsBox, fmtDate, html, layout, raw, Raw, steps } from '../html.js';
 import { cookies, setCookie } from '../cookies.js';
 
@@ -23,6 +24,22 @@ export function storeRoutes(ctx: Ctx): Router {
   };
   const page = (req: Request, title: string, body: Raw, extra: { refreshSeconds?: number; query?: string } = {}) =>
     layout({ title, demo: ctx.demoMode, cartCount: cartCount(req), section: 'tienda', ...extra }, html`${addedToast(req)}${body}`);
+
+  // Origen: un enlace con ?origen=CODIGO (o /r/CODIGO, el destino del QR) deja el código del
+  // referente guardado en este navegador. El último código con el que entró es el que cuenta.
+  r.use((req, res, next) => {
+    if (req.method === 'GET' && req.query.origen) {
+      const oc = findOriginCode(ctx, req.query.origen);
+      if (oc) { setCookie(res, 'origen', oc.code, STORE_CONFIG.referral.cookieDays * 86400); (req as any).originCode = oc.code; }
+    }
+    next();
+  });
+  r.get('/r/:code', (req, res) => {
+    const oc = findOriginCode(ctx, req.params.code);
+    if (oc) setCookie(res, 'origen', oc.code, STORE_CONFIG.referral.cookieDays * 86400);
+    res.redirect(303, '/');
+  });
+  const originFromCookie = (req: Request) => (req as any).originCode ?? findOriginCode(ctx, cookies(req).origen)?.code ?? '';
 
   /** Aviso de "agregaste al carrito" que aparece en la misma página, sin llevar al carrito. */
   const addedToast = (req: Request) => {
@@ -265,6 +282,10 @@ export function storeRoutes(ctx: Ctx): Router {
           <details style="margin-top:14px" ${raw(values.couponCode ? 'open' : '')}><summary>Tengo un código de descuento</summary>
             <label for="couponCode">Código de descuento (opcional)</label><input id="couponCode" name="couponCode" value="${values.couponCode ?? ''}" placeholder="Ej.: El Cantón" style="max-width:320px">
           </details>
+          <details style="margin-top:8px" ${raw(values.originCode || originFromCookie(req) ? 'open' : '')}><summary>Me lo recomendó alguien</summary>
+            <label for="originCode">Código de quien te recomendó (opcional)</label><input id="originCode" name="originCode" value="${values.originCode ?? originFromCookie(req)}" style="max-width:320px" aria-describedby="oc-hint">
+            <p class="hint" id="oc-hint">No cambia el precio: nos dice quién te recomendó.</p>
+          </details>
           <p style="margin-top:20px"><button>Continuar</button></p>
           <p class="small muted">Todavía no te pedimos datos personales ni se cobra nada.</p>
         </form>
@@ -285,6 +306,7 @@ export function storeRoutes(ctx: Ctx): Router {
       postalCode: String(b.postalCode ?? ''),
       deliveryMethod: b.deliveryMethod === 'retiro' ? 'retiro' as const : 'envio' as const,
       couponCode: String(b.couponCode ?? ''),
+      originCode: b.originCode !== undefined ? String(b.originCode) : originFromCookie(req),
     };
     try {
       const cartId = checkoutCartId(req);

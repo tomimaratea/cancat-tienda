@@ -7,6 +7,7 @@ import { logEvent, money, newCode, newId, newToken, queueEmailOnce, transition }
 import { registerIssue, resolveReason } from './issues.js';
 import { checkDeliveryCode, newDeliveryCode } from './delivery.js';
 import { getActiveConfig } from './scores.js';
+import { findOriginCode, snapshotCommission } from './referrals.js';
 import { DemoPaymentGateway } from '../integrations/payments.js';
 
 export const PRIVACY_NOTICE_VERSION = '2026-12-01-demo';
@@ -56,6 +57,8 @@ export function getCart(ctx: Ctx, cartId: string | undefined) {
  * Ningún dato personal se pide ni se guarda hasta que un comercio acepta el pedido.
  */
 export interface SearchInput {
+  /** Código de origen (referente). Solo atribuye el pedido: no es un descuento. */
+  originCode?: string;
   postalCode: string;
   deliveryMethod: 'envio' | 'retiro';
   couponCode?: string;
@@ -134,6 +137,8 @@ export async function createOrderFromCart(ctx: Ctx, cartId: string, input: Searc
   const coupon = findCoupon(ctx, input.couponCode);
   if (input.couponCode?.trim() && !coupon) errors.push('El código de descuento no es válido.');
   const discount = couponDiscount(coupon, cart.subtotal);
+  const origin = input.originCode?.trim() ? findOriginCode(ctx, input.originCode) : undefined;
+  if (input.originCode?.trim() && !origin) errors.push('El código de quien te recomendó no existe.');
   if (errors.length) throw new ValidationError(errors);
 
   const now = ctx.clock.now().toISOString();
@@ -154,6 +159,7 @@ export async function createOrderFromCart(ctx: Ctx, cartId: string, input: Searc
       cart.subtotal, coupon?.code ?? null, coupon?.origin ?? 'directo', discount, coupon?.funded_by ?? null,
       PAYMENT_STATUS.NO_INICIADO, INVOICE_STATUS.NO_CORRESPONDE, now, now,
     );
+    if (origin) run(ctx.db, 'UPDATE orders SET origin_code = ? WHERE id = ?', origin.code, id);
     for (const it of cart.items) {
       run(
         ctx.db,
@@ -181,7 +187,7 @@ export async function retryAsPickup(ctx: Ctx, orderId: string) {
   for (const it of all<any>(ctx.db, 'SELECT product_id, quantity FROM order_items WHERE order_id = ?', orderId)) {
     setCartItem(ctx, cartId, it.product_id, it.quantity, true);
   }
-  const out = await createOrderFromCart(ctx, cartId, { postalCode: o.postal_code, deliveryMethod: 'retiro', couponCode: o.coupon_code ?? '' });
+  const out = await createOrderFromCart(ctx, cartId, { postalCode: o.postal_code, deliveryMethod: 'retiro', couponCode: o.coupon_code ?? '', originCode: o.origin_code ?? '' });
   logEvent(ctx, orderId, 'reintento_con_retiro', 'cliente', { pedido_nuevo: out.publicCode });
   return out;
 }
@@ -364,6 +370,7 @@ async function finalizeConfirmedOrder(ctx: Ctx, order: any) {
   const due = deliveryDue(ctx, order, m);
   tx(ctx.db, () => {
     run(ctx.db, 'UPDATE orders SET payment_status = ? WHERE id = ?', PAYMENT_STATUS.CAPTURADO, orderId);
+    snapshotCommission(ctx, orderId);
     // Consumir reservas: descuenta del inventario declarado del comercio.
     for (const r of all<any>(ctx.db, "SELECT * FROM stock_reservations WHERE order_id = ? AND status = 'activa'", orderId)) {
       run(ctx.db, 'UPDATE merchant_inventory SET quantity = MAX(quantity - ?, 0) WHERE merchant_id = ? AND product_id = ?', r.quantity, r.merchant_id, r.product_id);
@@ -407,6 +414,7 @@ async function completeDemoOrder(ctx: Ctx, order: any) {
   const m = get<any>(ctx.db, 'SELECT * FROM merchants WHERE id = ?', order.assigned_merchant_id)!;
   tx(ctx.db, () => {
     run(ctx.db, 'UPDATE orders SET payment_status = ?, is_simulation = 1 WHERE id = ?', PAYMENT_STATUS.SIMULACION_DEMO, orderId);
+    snapshotCommission(ctx, orderId);
     run(ctx.db, "UPDATE stock_reservations SET status = 'liberada' WHERE order_id = ? AND status = 'activa'", orderId);
     if (order.delivery_method === 'envio' && m.delivery_mode === 'tercerizada') {
       const sh = ctx.logistics.createShipment({ orderId, costCents: order.shipping_cents });

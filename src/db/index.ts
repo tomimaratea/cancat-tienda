@@ -32,6 +32,9 @@ export function migrate(db: DB): DB {
   }
   // Inicio del plazo total de asignación (se reinicia si hay que reasignar antes de cobrar).
   if (!ocols.has('assignment_started_at')) db.exec('ALTER TABLE orders ADD COLUMN assignment_started_at TEXT');
+  // Atribución de origen (un solo referente por pedido) y porcentaje de comisión vigente al comprar.
+  if (!ocols.has('origin_code')) db.exec('ALTER TABLE orders ADD COLUMN origin_code TEXT');
+  if (!ocols.has('commission_pct')) db.exec('ALTER TABLE orders ADD COLUMN commission_pct REAL');
   if (!ocols.has('cancel_reason_code')) db.exec('ALTER TABLE orders ADD COLUMN cancel_reason_code TEXT');
   const mcols = new Set((db.prepare('PRAGMA table_info(merchants)').all() as { name: string }[]).map((c) => c.name));
   // Vendedor directo CanCat (respaldo de última instancia): no compite en el ranking.

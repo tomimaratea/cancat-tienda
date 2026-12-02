@@ -240,6 +240,11 @@ export const STORE_CONFIG = {
    * público. Mientras sea true, la tienda los rotula "Precio de referencia".
    */
   pricesAreReference: true,
+  /**
+   * Comisiones a referentes (paseadores y adiestradores). La base excluye IVA con esta alícuota
+   * general. PENDIENTE de validar con el contador (alícuota por producto, tratamiento fiscal).
+   */
+  referral: { ivaRate: 0.21, defaultPctDemo: 5, cookieDays: 30 },
   /** Categorías que arrancan con retiro en local como opción inicial (bultos pesados; envío a confirmar). */
   pickupFirstCategories: ['Piedras sílicas', 'Aglomerantes'] as string[],
   /**

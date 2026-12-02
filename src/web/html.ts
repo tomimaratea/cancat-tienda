@@ -169,7 +169,7 @@ const LOGO_IMG = `<img src="data:image/svg+xml;base64,${(typeof Buffer !== 'unde
 export const FONT_LINKS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;700&display=swap">';
 
 const ADMIN_NAV: [string, string][] = [
-  ['/admin', 'Tablero'], ['/admin/pedidos', 'Pedidos'], ['/admin/incidencias', 'Incidencias'], ['/admin/comercios', 'Comercios'], ['/admin/atencion', 'Atención'],
+  ['/admin', 'Tablero'], ['/admin/pedidos', 'Pedidos'], ['/admin/incidencias', 'Incidencias'], ['/admin/comercios', 'Comercios'], ['/admin/origenes', 'Origen'], ['/admin/referentes', 'Referentes'], ['/admin/atencion', 'Atención'],
   ['/admin/arrepentimientos', 'Arrepentimientos'], ['/admin/correos', 'Correos'], ['/admin/config', 'Asignación'], ['/admin/motivos', 'Motivos'],
   ['/admin/prospectos', 'Prospectos'], ['/admin/integraciones', 'Integraciones'],
 ];

@@ -456,3 +456,53 @@ CREATE TABLE IF NOT EXISTS admin_audit (
   by          TEXT NOT NULL DEFAULT 'admin',
   created_at  TEXT NOT NULL
 );
+
+-- Códigos de origen (QR/enlace/código). Separados de los cupones de descuento: un código de
+-- origen solo atribuye el pedido; no cambia el precio.
+CREATE TABLE IF NOT EXISTS origin_codes (
+  code            TEXT PRIMARY KEY,
+  kind            TEXT NOT NULL CHECK (kind IN ('paseador','adiestrador','peluqueria','barrio','otro')),
+  holder_name     TEXT NOT NULL,
+  -- Solo paseadores y adiestradores cobran comisión. null = usa el porcentaje general vigente.
+  commission_pct  REAL,
+  active          INTEGER NOT NULL DEFAULT 1,
+  is_demo         INTEGER NOT NULL DEFAULT 0,
+  created_at      TEXT NOT NULL
+);
+
+-- Porcentaje general de comisión, versionado (el vigente es el último activo).
+CREATE TABLE IF NOT EXISTS commission_settings (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  default_pct  REAL NOT NULL,
+  created_at   TEXT NOT NULL,
+  created_by   TEXT NOT NULL,
+  note         TEXT
+);
+
+-- Devoluciones registradas por CanCat (parciales o totales), por producto.
+CREATE TABLE IF NOT EXISTS order_returns (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id      TEXT NOT NULL REFERENCES orders(id),
+  product_id    TEXT NOT NULL,
+  quantity      INTEGER NOT NULL CHECK (quantity > 0),
+  amount_cents  INTEGER NOT NULL,
+  note          TEXT,
+  created_by    TEXT NOT NULL,
+  created_at    TEXT NOT NULL
+);
+
+-- Pagos de comisiones registrados a mano (CanCat transfiere por fuera; acá no se mueve dinero).
+CREATE TABLE IF NOT EXISTS commission_payouts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  origin_code   TEXT NOT NULL REFERENCES origin_codes(code),
+  month         TEXT NOT NULL,
+  amount_cents  INTEGER NOT NULL,
+  order_ids     TEXT NOT NULL,
+  reference     TEXT NOT NULL,
+  created_by    TEXT NOT NULL,
+  created_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS commission_paid_orders (
+  order_id   TEXT PRIMARY KEY REFERENCES orders(id),
+  payout_id  INTEGER NOT NULL REFERENCES commission_payouts(id)
+);

@@ -279,4 +279,17 @@ describe('piloto: revisión de casos sin responsable', () => {
     await request(app).post('/admin/comercios/m-demo-garin/cupo').set('Cookie', admin).type('form').send({ ordersPerSlot: '' });
     expect(get<any>(ctx.db, "SELECT orders_per_slot FROM merchants WHERE id = 'm-demo-garin'").orders_per_slot).toBeNull();
   });
+
+  it('al aceptar se revalida el cupo de la franja: con el cupo lleno la oferta pasa al siguiente', async () => {
+    const ctx = setup();
+    const { id } = await placeOrder(ctx);
+    const a = pendingAttempt(ctx, id);
+    run(ctx.db, 'UPDATE merchants SET orders_per_slot = 0 WHERE id = ?', a.merchant_id);
+    expect(await respondToOffer(ctx, a.id, a.merchant_id, 'aceptar')).toBe('rechazado');
+    const row = get<any>(ctx.db, 'SELECT * FROM assignment_attempts WHERE id = ?', a.id);
+    expect(row.reason_code).toBe('capacidad_completa');
+    expect(row.reason).toMatch(/cupo de la franja/);
+    expect(activeReservations(ctx, id)).toBe(0);
+    expect(pendingAttempt(ctx, id).merchant_id).not.toBe(a.merchant_id);
+  });
 });

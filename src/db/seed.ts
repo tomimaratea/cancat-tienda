@@ -101,6 +101,15 @@ export const COUPONS: [string, string, string][] = [
   ['PUERTOS', 'Puertos', 'Puertos'],
 ];
 
+/** Códigos de origen de DEMOSTRACIÓN: referentes ficticios (no son personas reales). */
+const DEMO_ORIGIN_CODES: [string, string, string][] = [
+  ['PASEO-DEMO1', 'paseador', 'Paseador Demo 1 (ficticio)'],
+  ['PASEO-DEMO2', 'paseador', 'Paseadora Demo 2 (ficticia)'],
+  ['ADIESTRA-DEMO1', 'adiestrador', 'Adiestrador Demo 1 (ficticio)'],
+  ['PELU-DEMO1', 'peluqueria', 'Peluquería Demo 1 (ficticia)'],
+  ['BARRIO-DEMO-MASCHWITZ', 'barrio', 'Volante barrio Maschwitz (demo)'],
+];
+
 /** Peso (g) y medidas (cm) SIMULADOS por categoría para la demo. No son datos reales. */
 const SIMULATED_PACKAGE: Record<string, [number, number, number, number]> = {
   'Piedras sílicas': [1800, 30, 20, 12], Aglomerantes: [4000, 35, 25, 10], 'Paños': [900, 30, 20, 10],
@@ -126,6 +135,11 @@ export function seedDemo(ctx: Ctx, opts: { inventoryAgeHours?: number } = {}) {
                VALUES (?, ?, ?, ?, ?, ?, ?, 'OpenStreetMap (ODbL)', ?, ?)`,
         id, name, kind, address, locality, lat, lng, `https://www.openstreetmap.org/${id.replace('osm-', '').replace('-', '/')}`, nowIso);
     }
+    for (const [code, kind, holder] of DEMO_ORIGIN_CODES) {
+      run(db, 'INSERT OR IGNORE INTO origin_codes (code, kind, holder_name, is_demo, created_at) VALUES (?, ?, ?, 1, ?)', code, kind, holder, nowIso);
+    }
+    // Porcentaje general de comisión de DEMOSTRACIÓN (a definir por CanCat).
+    run(db, 'INSERT INTO commission_settings (default_pct, created_at, created_by, note) VALUES (?, ?, ?, ?)', STORE_CONFIG.referral.defaultPctDemo, nowIso, 'semilla', 'Valor de demostración: a definir por CanCat');
     for (const [code, loc, lat, lng] of POSTAL_CODES) {
       run(db, 'INSERT OR IGNORE INTO postal_codes (code, locality, lat, lng) VALUES (?, ?, ?, ?)', code, loc, lat, lng);
     }

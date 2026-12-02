@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { timingSafeEqual, createHash } from 'node:crypto';
-import { ISSUE_KINDS, IssueKind, RESPONSIBLES, Responsible, SCORE_FACTORS } from '../../config/defaults.js';
+import { ISSUE_KINDS, IssueKind, RESPONSIBLES, Responsible, SCORE_FACTORS, STORE_CONFIG } from '../../config/defaults.js';
 import { Ctx } from '../../context.js';
 import { all, get, run } from '../../db/index.js';
 import { ORDER_STATUS, STATUS_LABEL } from '../../domain/states.js';
@@ -17,6 +17,10 @@ import { getActiveConfig, recalculateAll, saveConfig } from '../../services/scor
 import { dashboard, reasonLabel, referenceBusinesses } from '../../services/dashboard.js';
 import { simulateResponses, simulateScenario, SimulationError } from '../../services/simulation.js';
 import { DemoClock } from '../../context.js';
+import {
+  COMMISSION_KINDS, COMMISSION_STATUS_LABEL, createOriginCode, currentDefaultPct, DashGroup, firstPurchasesForReview, listCommissions,
+  monthlySettlement, ORIGIN_KINDS, originDashboard, recordPayout, referrerSummary, ReferralError, registerReturn, returnedByProduct, setCodePct, setDefaultPct,
+} from '../../services/referrals.js';
 import { cookies, setCookie } from '../cookies.js';
 import { errorsBox, fmtDate, html, layout, raw, Raw } from '../html.js';
 
@@ -378,7 +382,7 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
     res.send(page(`Pedido ${o.public_code}`, html`<p><a href="/admin/pedidos">← Pedidos</a></p><h1>Pedido ${o.public_code}</h1>${errorsBox(msg)}
       ${o.is_simulation ? html`<p class="notice small"><strong>Pedido de demostración (simulado).</strong> Sin pago, sin consumo de stock y sin factura.</p>` : ''}
       <p>Estado: <strong>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}</strong> ${o.cancel_reason ?? ''} · Pago: ${o.payment_status} · Factura: ${o.invoice_status} · Config v${o.config_version_id}</p>
-      <p>Origen: <strong>${o.origin ?? 'directo'}</strong>${o.coupon_code ? html` · cupón ${o.coupon_code}: -${money(o.discount_cents)} (absorbe ${o.discount_funded_by})` : ''} · Subtotal ${money(o.subtotal_cents)} · Envío ${money(o.shipping_cents)} · Total ${money(o.total_cents)}</p>
+      <p>Código de origen: <strong>${o.origin_code ?? 'compra directa'}</strong>${o.commission_pct !== null ? ` · comisión ${o.commission_pct} % fijada al comprar` : ''} · Cupón/campaña: <strong>${o.origin ?? 'directo'}</strong>${o.coupon_code ? html` · cupón ${o.coupon_code}: -${money(o.discount_cents)} (absorbe ${o.discount_funded_by})` : ''} · Subtotal ${money(o.subtotal_cents)} · Envío ${money(o.shipping_cents)} · Total ${money(o.total_cents)}</p>
       <p>Entrega: ${o.delivered_at ? html`<strong>${fmtDate(o.delivered_at)}</strong> · ${o.delivery_verified_by ? VERIFICATION_LABEL[o.delivery_verified_by] ?? o.delivery_verified_by : html`<span class="warn">sin verificación</span>`}${o.delivery_verification_note ? ` (${o.delivery_verification_note})` : ''}` : 'pendiente'}
         · Comprador: ${o.buyer_confirmed_at ? `confirmó la recepción ${fmtDate(o.buyer_confirmed_at)}` : o.buyer_problem_at ? html`<strong class="warn">informó un problema ${fmtDate(o.buyer_problem_at)}</strong>` : 'sin respuesta'}
         ${o.delivery_code_failures ? html` · <span class="warn">${o.delivery_code_failures} intento(s) con código incorrecto</span>` : ''}</p>
@@ -412,6 +416,21 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
             : html`<form method="post" action="/admin/pedidos/${o.id}/avisar-alternativa" class="card"><p>El comprador pidió un único aviso si aparece una alternativa. Envialo solo si verificaste que hay un comercio con disponibilidad.</p><button>Enviar aviso único</button></form>`
             : html`<p class="muted">El comprador no pidió aviso.</p>`
           : html`<p class="muted">No disponible: no hay un servicio de correo verificado, así que la tienda no ofrece el aviso ni guarda correos.</p>`}` : ''}
+      ${o.delivered_at ? (() => {
+        const its = all<any>(ctx.db, 'SELECT * FROM order_items WHERE order_id = ?', o.id);
+        const done = returnedByProduct(ctx, o.id);
+        const rets = all<any>(ctx.db, 'SELECT * FROM order_returns WHERE order_id = ? ORDER BY id', o.id);
+        return html`<h2>Devoluciones</h2>
+        ${rets.length ? html`<ul class="small">${rets.map((x) => html`<li>${fmtDate(x.created_at)} · ${x.quantity} × ${its.find((i) => i.product_id === x.product_id)?.name_snapshot ?? x.product_id} · ${money(x.amount_cents)} · ${x.created_by}: ${x.note}</li>`)}</ul>` : html`<p class="muted small">Sin devoluciones registradas.</p>`}
+        <details class="card"><summary>Registrar devolución (parcial o total)</summary>
+          <form method="post" action="/admin/pedidos/${o.id}/devolucion">
+          ${its.map((i) => html`<label for="ret-${i.product_id}">${i.name_snapshot} (compró ${i.quantity}, ya devolvió ${done.get(i.product_id)?.quantity ?? 0})</label>
+            <input id="ret-${i.product_id}" name="q_${i.product_id}" type="number" min="0" max="${i.quantity - (done.get(i.product_id)?.quantity ?? 0)}" value="0" style="width:100px">`)}
+          <label for="ret-note">Motivo y evidencia</label><textarea id="ret-note" name="nota" required></textarea>
+          <label for="ret-by">Quién registra</label><input id="ret-by" name="by" required>
+          <p class="small muted">Solo registra la devolución: no ejecuta ningún reintegro. Ajusta la base de la comisión del referente (si es total, la anula).</p>
+          <p><button class="secondary">Registrar devolución</button></p></form></details>`;
+      })() : ''}
       <h2>Registrar falta de entrega, faltante, cancelación o reclamo</h2>
       <form method="post" action="/admin/pedidos/${o.id}/incidente" class="card">
         <label for="tipo">Tipo</label><select id="tipo" name="tipo">${(['falta_entrega', 'faltante', 'cancelacion', 'reclamo'] as IssueKind[]).map((k) => html`<option value="${k}">${ISSUE_KINDS[k]}</option>`)}</select>
@@ -435,6 +454,152 @@ export function adminRoutes(ctx: Ctx, adminToken: string | undefined, openAccess
     } catch (e) {
       if (!(e instanceof DeliveryError)) throw e;
       res.redirect(303, `/admin/pedidos/${req.params.id}?msg=${encodeURIComponent(e.message)}`);
+    }
+  });
+
+  r.post('/pedidos/:id/devolucion', (req, res) => {
+    const lines = Object.entries(req.body).filter(([k]) => k.startsWith('q_')).map(([k, v]) => ({ productId: k.slice(2), quantity: Number(v) || 0 }));
+    try {
+      registerReturn(ctx, req.params.id, lines, String(req.body.nota ?? ''), String(req.body.by ?? '').trim() || 'admin');
+      res.redirect(303, `/admin/pedidos/${req.params.id}`);
+    } catch (e) {
+      if (!(e instanceof ReferralError)) throw e;
+      res.redirect(303, `/admin/pedidos/${req.params.id}?msg=${encodeURIComponent(e.message)}`);
+    }
+  });
+
+  // ---------- Origen de los pedidos ----------
+  r.get('/origenes', (req, res) => {
+    const group = (['origen', 'comercio', 'producto'].includes(String(req.query.por)) ? String(req.query.por) : 'origen') as DashGroup;
+    const rows = originDashboard(ctx, group);
+    const first = firstPurchasesForReview(ctx);
+    const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)} %` : '-');
+    const tab = (g: DashGroup, label: string) => html`<a class="${group === g ? 'btn' : 'btn secondary'}" href="/admin/origenes?por=${g}">${label}</a>`;
+    res.send(page('Origen', html`<h1>Origen de los pedidos</h1>
+      <p class="small muted" style="max-width:80ch">Cada pedido se atribuye a un solo código de origen (el último con el que entró el comprador, o el que escribió en el checkout). Los códigos de origen son distintos de los cupones: no cambian el precio. ${ctx.demoMode ? 'Incluye pedidos simulados de la demo (columna Simulados).' : ''}</p>
+      <p class="row">${tab('origen', 'Por origen')}${tab('comercio', 'Por comercio')}${tab('producto', 'Por producto')}</p>
+      ${rows.length ? html`<div class="tablewrap"><table><thead><tr><th>${group === 'origen' ? 'Origen' : group === 'comercio' ? 'Comercio' : 'Producto'}</th><th>Iniciados</th><th>Confirmados</th><th>Entregados</th><th>Devueltos</th><th>Entregas a tiempo</th><th>Tiempo de confirmación (mediana)</th><th>Simulados</th></tr></thead><tbody>
+        ${rows.map((x) => html`<tr><td>${x.label}</td><td>${x.started}</td><td>${x.confirmed} <span class="small muted">(${pct(x.confirmed, x.started)})</span></td><td>${x.delivered}</td><td>${x.returned}</td>
+          <td>${x.onTime} de ${x.delivered} <span class="small muted">(${pct(x.onTime, x.delivered)})</span></td><td>${x.medianConfirmMinutes === null ? '-' : `${x.medianConfirmMinutes.toFixed(1)} min`}</td><td>${x.simulated}</td></tr>`)}
+      </tbody></table></div>
+      <p class="small muted">Iniciados: pedidos creados. Confirmados: pagados (o demo completada). Tiempo de confirmación: desde que se creó el pedido hasta que un comercio lo aceptó. En la vista por producto, un pedido con varios productos cuenta en cada uno.</p>` : html`<div class="card empty"><p class="muted">Todavía no hay pedidos.</p></div>`}
+      <h2>Primeras compras entregadas y no devueltas (para revisar referidos)</h2>
+      <p class="small muted">Primera compra de ese comprador (por correo, que queda en CanCat y no se muestra acá) que entró con un código, se entregó y no tuvo devoluciones. <strong>No se paga ninguna recompensa automáticamente</strong>: es una lista para revisión manual.</p>
+      ${first.length ? html`<div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Código</th><th>Referente</th><th>Entregado</th></tr></thead><tbody>
+        ${first.map((f) => html`<tr><td><a href="/admin/pedidos/${f.id}">${f.public_code}</a>${f.is_simulation ? html` <span class="badge sim">simulado</span>` : ''}</td><td>${f.origin_code}</td><td>${f.holder_name}</td><td>${fmtDate(f.delivered_at)}</td></tr>`)}
+      </tbody></table></div>` : html`<p class="muted">Ninguna por ahora.</p>`}`));
+  });
+
+  // ---------- Referentes y comisiones ----------
+  const base = (req: Request) => `${req.protocol}://${req.get('host')}`;
+  r.get('/referentes', (req, res) => {
+    const rows = referrerSummary(ctx);
+    const msg = req.query.msg ? [String(req.query.msg)] : undefined;
+    res.send(page('Referentes', html`<h1>Referentes y comisiones</h1>${errorsBox(msg)}
+      <div class="notice small"><strong>La comisión la paga CanCat</strong>; el pet shop sigue cobrando y facturando la venta. Acá no se transfiere dinero: la liquidación mensual es un resumen para revisión manual. El tratamiento fiscal y laboral de la comisión está pendiente (ver checklist de salida).</div>
+      <form method="post" action="/admin/referentes/porcentaje" class="row card" style="align-items:end;margin-top:12px">
+        <div><label for="dp" style="margin-top:0">Porcentaje general de comisión (paseadores y adiestradores)</label><input id="dp" name="pct" type="number" step="0.1" min="0" max="50" value="${currentDefaultPct(ctx)}" style="width:120px"> %</div>
+        <button class="secondary">Guardar</button>
+        <p class="small muted" style="flex-basis:100%;margin:0">Se aplica a las compras que se confirmen desde ahora. Cada pedido guarda el porcentaje vigente al comprar. ${ctx.demoMode ? 'Valor de demostración: a definir por CanCat.' : ''}</p></form>
+      <div class="tablewrap"><table><thead><tr><th>Código</th><th>Referente</th><th>Enlace</th><th>%</th><th>Pedidos atribuidos</th><th>Ventas cobradas</th><th>Base de cálculo</th><th>Pendiente</th><th>Liquidable</th><th>Pagada</th></tr></thead><tbody>
+        ${rows.map((x) => html`<tr><td><a href="/admin/referentes/${x.code}">${x.code}</a></td><td>${x.holder_name}<br><span class="small muted">${ORIGIN_KINDS[x.kind as keyof typeof ORIGIN_KINDS]}${x.is_demo ? ' · ficticio' : ''}</span></td>
+          <td class="small"><code>${base(req)}/r/${x.code}</code></td>
+          <td>${x.earnsCommission ? `${x.pctNow} %${x.commission_pct !== null ? ' (propio)' : ''}` : html`<span class="muted">no cobra</span>`}</td>
+          <td>${x.ordersStarted} <span class="small muted">(${x.ordersCharged} cobrados)</span></td><td>${money(x.salesCents)}</td>
+          <td>${x.earnsCommission ? money(x.baseCents) : '-'}</td><td>${x.earnsCommission ? money(x.pendingCents) : '-'}</td><td>${x.earnsCommission ? money(x.liquidableCents) : '-'}</td><td>${x.earnsCommission ? money(x.paidCents) : '-'}</td></tr>`)}
+      </tbody></table></div>
+      <p><a class="btn" href="/admin/referentes/liquidacion">Resumen de liquidación mensual</a></p>
+      <h2>Nuevo código de origen</h2>
+      <form method="post" action="/admin/referentes/nuevo" class="card">
+        <div class="two"><div><label for="nc">Código</label><input id="nc" name="code" required pattern="[A-Za-z0-9-]{3,40}" placeholder="ej. PASEO-LAURA"></div>
+        <div><label for="nk">Tipo</label><select id="nk" name="kind">${Object.entries(ORIGIN_KINDS).map(([k, v]) => html`<option value="${k}">${v}${COMMISSION_KINDS.includes(k as any) ? ' (cobra comisión)' : ''}</option>`)}</select></div></div>
+        <label for="nh">Nombre del referente</label><input id="nh" name="holder" required>
+        <p><button>Crear código</button></p></form>
+      <p class="small muted">QR: el QR de cada referente apunta a su enlace <code>/r/CÓDIGO</code>. La generación de la imagen del QR dentro del panel queda pendiente (requiere sumar una librería); mientras tanto se puede generar con cualquier herramienta a partir del enlace.</p>`));
+  });
+
+  r.post('/referentes/porcentaje', (req, res) => {
+    try {
+      setDefaultPct(ctx, Number(req.body.pct), 'admin');
+      res.redirect(303, '/admin/referentes');
+    } catch (e) {
+      if (!(e instanceof ReferralError)) throw e;
+      res.redirect(303, `/admin/referentes?msg=${encodeURIComponent(e.message)}`);
+    }
+  });
+
+  r.post('/referentes/nuevo', (req, res) => {
+    try {
+      const code = createOriginCode(ctx, { code: String(req.body.code ?? ''), kind: String(req.body.kind ?? ''), holderName: String(req.body.holder ?? '') }, 'admin');
+      res.redirect(303, `/admin/referentes/${code}`);
+    } catch (e) {
+      if (!(e instanceof ReferralError)) throw e;
+      res.redirect(303, `/admin/referentes?msg=${encodeURIComponent(e.message)}`);
+    }
+  });
+
+  r.get('/referentes/liquidacion', (req, res) => {
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.mes ?? '')) ? String(req.query.mes) : ctx.clock.now().toISOString().slice(0, 7);
+    const rows = monthlySettlement(ctx, month);
+    const msg = req.query.msg ? [String(req.query.msg)] : undefined;
+    res.send(page('Liquidación', html`<p><a href="/admin/referentes">← Referentes</a></p><h1>Liquidación de comisiones · ${month}</h1>${errorsBox(msg)}
+      <form method="get" class="row" style="align-items:end"><div><label for="mes" style="margin-top:0">Mes</label><input id="mes" name="mes" type="month" value="${month}"></div><button class="secondary">Ver</button></form>
+      <div class="notice small" style="margin-top:12px"><strong>Para revisión manual.</strong> Incluye las comisiones que ya son liquidables (pedido entregado y cerrado el plazo de devolución de ${STORE_CONFIG.withdrawalDays} días) y todavía no se registraron como pagadas. El sistema no transfiere dinero: CanCat paga por fuera y registra acá la referencia. Los pedidos simulados de la demo no se pueden registrar como pagados.</div>
+      ${rows.length ? rows.map((x) => html`<section class="card" style="margin-top:12px"><h2>${x.holderName} · ${x.code}</h2>
+        ${x.orders.length ? html`<div class="tablewrap"><table><thead><tr><th>Pedido</th><th>%</th><th>Productos netos de descuento</th><th>Devuelto</th><th>Base (sin IVA)</th><th>Comisión</th></tr></thead><tbody>
+          ${x.orders.map((c) => html`<tr><td><a href="/admin/pedidos/${c.orderId}">${c.publicCode}</a>${c.isSimulation ? html` <span class="badge sim">simulado</span>` : ''}</td><td>${c.pct} %</td><td>${money(c.productsNetCents)}</td><td>${money(c.returnedCents)}</td><td>${money(c.baseCents)}</td><td>${money(c.amountCents)}</td></tr>`)}
+          <tr><td colspan="4"><strong>Total a revisar</strong></td><td><strong>${money(x.baseCents)}</strong></td><td><strong>${money(x.amountCents)}</strong></td></tr>
+        </tbody></table></div>
+        ${x.hasSimulated ? html`<p class="small muted">Incluye pedidos simulados: no se registran como pagados.</p>` : html`<form method="post" action="/admin/referentes/liquidacion" class="row" style="align-items:end">
+          <input type="hidden" name="code" value="${x.code}"><input type="hidden" name="mes" value="${month}">
+          <div style="flex:1;min-width:220px"><label for="ref-${x.code}">Referencia del pago hecho por fuera</label><input id="ref-${x.code}" name="reference" required></div>
+          <button class="secondary">Registrar como pagada</button></form>`}` : ''}
+        ${x.alreadyPaid.length ? html`<p class="small">Ya registradas como pagadas este mes: ${x.alreadyPaid.map((c) => c.publicCode).join(', ')}.</p>` : ''}
+      </section>`) : html`<div class="card empty" style="margin-top:12px"><p class="muted">No hay comisiones liquidables para este mes.</p></div>`}`));
+  });
+
+  r.post('/referentes/liquidacion', (req, res) => {
+    const month = String(req.body.mes ?? '');
+    try {
+      recordPayout(ctx, String(req.body.code ?? ''), month, String(req.body.reference ?? ''), 'admin');
+      res.redirect(303, `/admin/referentes/liquidacion?mes=${encodeURIComponent(month)}`);
+    } catch (e) {
+      if (!(e instanceof ReferralError)) throw e;
+      res.redirect(303, `/admin/referentes/liquidacion?mes=${encodeURIComponent(month)}&msg=${encodeURIComponent(e.message)}`);
+    }
+  });
+
+  r.get('/referentes/:code', (req, res) => {
+    const x = referrerSummary(ctx).find((r2) => r2.code === req.params.code);
+    if (!x) return res.status(404).send(page('Referente', html`<p>No encontrado</p>`));
+    const comms = listCommissions(ctx, { code: x.code });
+    const link = `${base(req)}/r/${x.code}`;
+    const msg = req.query.msg ? [String(req.query.msg)] : undefined;
+    res.send(page(`Referente ${x.code}`, html`<p><a href="/admin/referentes">← Referentes</a></p><h1>${x.holder_name} · ${x.code}</h1>${errorsBox(msg)}
+      <div class="two"><div class="card"><h2>Código, enlace y QR</h2>
+        <p>Código para escribir en el checkout: <strong>${x.code}</strong></p>
+        <p>Enlace: <code>${link}</code></p>
+        <p class="small muted">El QR apunta a este enlace. Un pedido se atribuye a un solo referente; una recompra cuenta de nuevo si vuelve a entrar por este enlace o código.</p></div>
+      <div class="card"><h2>Comisión</h2>
+        ${x.earnsCommission ? html`<p>Porcentaje vigente: <strong>${x.pctNow} %</strong> ${x.commission_pct !== null ? '(propio de este referente)' : '(general)'}</p>
+          <form method="post" action="/admin/referentes/${x.code}/porcentaje" class="row" style="align-items:end"><div><label for="cp" style="margin-top:0">Porcentaje propio (vacío = general)</label><input id="cp" name="pct" type="number" step="0.1" min="0" max="50" value="${x.commission_pct ?? ''}" style="width:120px"></div><button class="secondary">Guardar</button></form>
+          <dl class="kv"><dt>Ventas atribuidas</dt><dd>${x.ordersStarted} pedidos (${x.ordersCharged} cobrados) · ${money(x.salesCents)}</dd>
+          <dt>Base de cálculo</dt><dd>${money(x.baseCents)} <span class="small muted">(productos cobrados, neto de descuento, IVA, envío y devoluciones)</span></dd>
+          <dt>Pendiente</dt><dd>${money(x.pendingCents)}</dd><dt>Liquidable</dt><dd>${money(x.liquidableCents)}</dd><dt>Pagada</dt><dd>${money(x.paidCents)}</dd></dl>`
+          : html`<p class="muted">Este tipo de código (${ORIGIN_KINDS[x.kind as keyof typeof ORIGIN_KINDS]}) solo mide el origen: no cobra comisión.</p>`}</div></div>
+      ${x.earnsCommission ? html`<h2>Pedidos</h2>${comms.length ? html`<div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Fecha</th><th>%</th><th>Productos netos</th><th>Devuelto</th><th>Base</th><th>Comisión</th><th>Estado</th><th>Por qué</th></tr></thead><tbody>
+        ${comms.map((c) => html`<tr><td><a href="/admin/pedidos/${c.orderId}">${c.publicCode}</a>${c.isSimulation ? html` <span class="badge sim">simulado</span>` : ''}</td><td class="small">${fmtDate(c.createdAt)}</td><td>${c.pct} %</td><td>${money(c.productsNetCents)}</td><td>${money(c.returnedCents)}</td><td>${money(c.baseCents)}</td><td>${money(c.amountCents)}</td><td>${COMMISSION_STATUS_LABEL[c.status]}</td><td class="small">${c.why}${c.status === 'pendiente' && c.liquidableFrom ? ` Liquidable desde ${fmtDate(c.liquidableFrom)}.` : ''}</td></tr>`)}
+      </tbody></table></div>` : html`<p class="muted">Sin pedidos cobrados todavía.</p>`}` : ''}`));
+  });
+
+  r.post('/referentes/:code/porcentaje', (req, res) => {
+    const raw2 = String(req.body.pct ?? '').trim();
+    try {
+      setCodePct(ctx, req.params.code, raw2 === '' ? null : Number(raw2), 'admin');
+      res.redirect(303, `/admin/referentes/${req.params.code}`);
+    } catch (e) {
+      if (!(e instanceof ReferralError)) throw e;
+      res.redirect(303, `/admin/referentes/${req.params.code}?msg=${encodeURIComponent(e.message)}`);
     }
   });
 
