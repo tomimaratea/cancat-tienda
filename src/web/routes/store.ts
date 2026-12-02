@@ -380,20 +380,22 @@ export function storeRoutes(ctx: Ctx): Router {
           <form method="post" action="/pedido/${order.public_code}/pagar" class="card" novalidate>
             <input type="hidden" name="t" value="${token}">
             <h2 style="margin-top:0">Tus datos para ${envio ? 'la entrega' : 'el retiro'}</h2>
-            <p class="small muted">Solo los recibe ${seller?.trade_name ?? 'el comercio que aceptó'}, para vender, facturar y ${envio ? 'entregar' : 'preparar el retiro de'} este pedido.</p>
+            <p class="small muted">Nombre, teléfono${envio ? ', domicilio' : ''} y DNI/CUIT los recibe solo ${seller?.trade_name ?? 'el comercio que aceptó'}, para vender, facturar y ${envio ? 'entregar' : 'preparar el retiro de'} este pedido. <strong>Tu correo lo recibe y conserva CanCat</strong> para gestionar el pedido y sus comunicaciones: no se comparte con el comercio.</p>
+            ${ctx.demoMode ? html`<p class="notice small">Demo: usá datos ficticios. Lo que cargues queda en la base local de esta demo (o solo en tu navegador, en la versión navegable), no en una base de CanCat.</p>` : ''}
             <div class="two">
               <div><label for="fullName">Nombre y apellido</label><input id="fullName" name="fullName" required autocomplete="name" value="${values.fullName ?? ''}"></div>
               <div><label for="phone">Teléfono</label><input id="phone" name="phone" type="tel" required autocomplete="tel" value="${values.phone ?? ''}"></div>
             </div>
-            <label for="email">Correo electrónico</label><input id="email" name="email" type="email" required autocomplete="email" value="${values.email ?? ''}">
+            <label for="email">Correo electrónico</label><input id="email" name="email" type="email" required autocomplete="email" aria-describedby="email-hint" value="${values.email ?? ''}">
+            <p class="hint" id="email-hint">Lo usa CanCat para avisarte sobre este pedido. No lo compartimos con comercios.</p>
             ${envio ? html`<label for="streetAddress">Domicilio de entrega (calle, número, piso, depto.)</label><input id="streetAddress" name="streetAddress" required autocomplete="street-address" value="${values.streetAddress ?? ''}">
             <p class="hint">Código postal ${order.postal_code}.</p>
             <label for="addressNotes">Indicaciones para la entrega (opcional)</label><input id="addressNotes" name="addressNotes" value="${values.addressNotes ?? ''}">` : ''}
             <label for="documentNumber">DNI o CUIT (opcional, para la factura)</label><input id="documentNumber" name="documentNumber" value="${values.documentNumber ?? ''}" inputmode="numeric" style="max-width:260px">
             <label class="inline"><input type="checkbox" name="privacyAcknowledged" value="1" required ${raw(values.privacyAcknowledged ? 'checked' : '')}>
-              <span>Leí el <a href="/legales/privacidad" target="_blank">aviso de privacidad</a>. Mis datos se comparten solo con el comercio que aceptó el pedido, para venderlo, facturarlo y ${envio ? 'entregarlo' : 'prepararlo'}.</span></label>
+              <span>Leí el <a href="/legales/privacidad" target="_blank">aviso de privacidad</a>. CanCat recibe y conserva mi correo para gestionar el pedido y sus comunicaciones. Mis datos de entrega se comparten solo con el comercio que aceptó el pedido.</span></label>
             <label class="inline"><input type="checkbox" name="marketingConsent" value="1" ${raw(values.marketingConsent ? 'checked' : '')}>
-              <span>(Opcional) Acepto que el comercio vendedor me envíe promociones propias. No hace falta para comprar y puedo retirarlo cuando quiera.</span></label>
+              <span>(Opcional) Acepto recibir por correo, enviadas por CanCat, promociones del comercio vendedor. Mi correo no se comparte con el comercio. No hace falta para comprar y puedo retirarlo cuando quiera.</span></label>
             <label class="inline"><input type="checkbox" name="termsAccepted" value="1" required ${raw(values.termsAccepted ? 'checked' : '')}>
               <span>Revisé los datos del vendedor, el precio final y las condiciones, y acepto los <a href="/legales/terminos" target="_blank">términos</a>.</span></label>
             ${isDemoGateway ? html`<p class="notice small">Esto es una demo: al continuar no se hace ninguna compra, no se cobra, no se descuenta stock y no se emite factura.</p>` : ''}
@@ -421,7 +423,7 @@ export function storeRoutes(ctx: Ctx): Router {
         ${noMerchant ? html`<section class="card" aria-labelledby="aviso" style="margin-top:16px"><h2 id="aviso">¿Querés que te avisemos?</h2>
           ${alternativeNoticeAvailable(ctx)
             ? req2 ? html`<p>Ya registramos tu pedido de aviso. Te enviamos un único correo si aparece una alternativa.</p>`
-              : html`<p>Opcional: dejá un correo y te enviamos <strong>un único aviso</strong> si aparece un comercio con disponibilidad. No se comparte con comercios.</p>
+              : html`<p>Opcional: dejá un correo y CanCat te envía <strong>un único aviso</strong> si aparece un comercio con disponibilidad. Lo conserva CanCat y no se comparte con comercios.</p>
                 <form method="post" action="/pedido/${order.public_code}/avisarme" class="row" style="align-items:end"><input type="hidden" name="t" value="${token}">
                 <div style="flex:1;min-width:220px"><label for="notifyEmail" style="margin-top:0">Correo (opcional)</label><input id="notifyEmail" name="email" type="email" autocomplete="email"></div><button class="secondary">Avisarme</button></form>`
             : html`<p class="muted">El aviso por correo <strong>no está disponible</strong> todavía: la tienda no tiene un servicio de correo verificado, así que no te pedimos tu correo. Podés volver a intentarlo más tarde.</p>`}

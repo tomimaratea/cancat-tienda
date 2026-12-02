@@ -122,6 +122,22 @@ comercios.
 
 No verifiqué ninguna integración real porque no existe ninguna.
 
+### Correos de compradores
+
+- **Dónde se guardan:** en la base SQLite existente de la aplicación (`DB_PATH`; tablas
+  `order_buyers`, `alternative_notice_requests`, `support_tickets`, `withdrawal_requests` y
+  `emails`). En la demo del navegador quedan solo en ese navegador (sql.js + localStorage).
+- **Quién accede:** solo las vistas internas de CanCat (`/admin`, con token). Los comercios no:
+  ni los candidatos durante la búsqueda ni el vendedor. El vendedor recibe nombre, teléfono,
+  domicilio (si es envío) y DNI/CUIT opcional; las comunicaciones del pedido las envía CanCat.
+- **No verificado:** que esa base esté bajo control de CanCat. Hoy no hay ningún despliegue ni
+  base gestionada por CanCat conectada. Falta decidir dónde se aloja, quién la administra,
+  cifrado en reposo, copias de seguridad, plazo de conservación y acceso del personal.
+- **Decisiones pendientes:** si el comercio necesitara el correo del comprador para concretar la
+  venta (por ejemplo, para enviar la factura), hoy no se le comparte; la factura podría llegar por
+  CanCat. Y el consentimiento de promociones quedó como "CanCat envía promociones del comercio
+  vendedor, sin compartir el correo": requiere validación legal.
+
 ## 4. Datos y configuraciones reales que faltan
 
 - **Datos de CanCat como operador de la tienda:** razón social, CUIT, domicilio, correo y

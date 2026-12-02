@@ -62,6 +62,8 @@ describe('web', () => {
     const orderId = get<any>(ctx.db, 'SELECT id FROM orders').id;
     const detail = await request(app).get(`/comercio/pedidos/${orderId}`).set('Cookie', mc);
     expect(detail.text).toMatch(/Ana Prueba/);
+    expect(detail.text).not.toMatch(/ana@ejemplo/);
+    expect((await request(app).get('/comercio/panel').set('Cookie', mc)).text).not.toMatch(/ana@ejemplo/);
     expect(detail.text).toMatch(/NO aceptó recibir promociones/);
   });
 

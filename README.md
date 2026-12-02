@@ -153,6 +153,13 @@ Por cada intento, `offerNext` evalúa todos los comercios y guarda la corrida co
   cantidades, CP y modalidad. Puede aceptar (y se verifica y reserva el stock), rechazar o
   marcar sin stock. Si no responde, `processTimeouts` (cada 30 s) lo marca `sin_respuesta` y pasa
   al siguiente, hasta `maxAttempts`.
+- **Correos de compradores (de CanCat)**: el correo del comprador, el del aviso de alternativa y
+  los de consultas y arrepentimiento se guardan en la base SQLite de la aplicación
+  (`order_buyers.email`, `alternative_notice_requests.email`, `support_tickets.email`,
+  `withdrawal_requests.email`, y el destinatario en `emails`). Solo los ven las vistas de CanCat
+  (`/admin`). Ninguna vista ni servicio de comercio los expone: `merchantOrderView` no incluye el
+  correo y `buyer_data_disclosures` no lo registra como compartido. Que esa base sea "de CanCat"
+  depende de dónde se despliegue: hoy no hay nada desplegado (ver el informe).
 - **Datos del comprador**: se revelan al comercio asignado recién con la compra confirmada, y
   cada revelación queda en `buyer_data_disclosures`.
 

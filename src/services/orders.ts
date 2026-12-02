@@ -517,9 +517,11 @@ export function merchantOrderView(ctx: Ctx, merchantId: string, orderId: string)
   let buyer: any = undefined;
   if (BUYER_VISIBLE_STATUSES.includes(order.status)) {
     const b = get<any>(ctx.db, 'SELECT * FROM order_buyers WHERE order_id = ?', orderId)!;
+    // El correo del comprador es de CanCat: nunca se comparte con el comercio (ni candidato ni
+    // vendedor). Las comunicaciones del pedido las envía CanCat. Si algún día hiciera falta
+    // compartirlo para concretar la venta, es una decisión pendiente: no se habilita acá.
     buyer = {
       full_name: b.full_name,
-      email: b.email,
       phone: b.phone,
       document_number: b.document_number,
       street_address: order.delivery_method === 'envio' ? b.street_address : null,

@@ -16,6 +16,7 @@ import { simulateScenario } from '../services/simulation.js';
 import { processTimeouts } from '../services/assignment.js';
 import { createApp } from '../web/app.js';
 import { CSS } from '../web/html.js';
+import { CANCAT_LOGO_SVG } from '../web/brand-logo.js';
 
 const STORE_KEY = 'cancat-demo-v4'; // v4: datos personales recién con comercio aceptado
 let ctx: Ctx & { clock: DemoClock };
@@ -232,8 +233,15 @@ async function start(fresh = false) {
   }
   await panes[active].refresh();
 }
+// Logo oficial en blanco para la barra oscura (mismo trazado, solo cambia el color).
+{
+  const white = CANCAT_LOGO_SVG.replace(/#1b1c1c/g, '#ffffff').replace(/#6ab436/g, '#ffffff');
+  const slot = document.getElementById('shell-logo');
+  if (slot) slot.innerHTML = `<img alt="" src="data:image/svg+xml;base64,${btoa(white)}">`;
+}
+
 const style = document.createElement('style');
-style.textContent = CSS.replace(/(^|\})\s*body\{/g, '$1.pane-body{').replace(/main\{/g, '.pane-body main{');
+style.textContent = CSS.replace(/(^|\})\s*body\{/g, '$1.pane-body{').replace(/(^|\})\s*main\{/g, '$1.pane-body main{');
 document.head.appendChild(style);
 
 initSqlJs({ wasmBinary: b64ToBytes(__WASM_BASE64__) })

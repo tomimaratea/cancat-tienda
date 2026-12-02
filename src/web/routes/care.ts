@@ -82,16 +82,17 @@ export function careRoutes(ctx: Ctx): Router {
     <h2>Qué datos usamos y para qué</h2>
     <ul>
       <li><strong>Código postal, modalidad de entrega, productos y cantidades:</strong> para encontrar un comercio que pueda venderte y entregarte el pedido. Es lo único que pedimos antes de que un comercio acepte.</li>
-      <li><strong>Nombre, correo, teléfono, domicilio y DNI/CUIT (si lo das):</strong> para que el comercio vendedor te venda, facture y entregue, y para que CanCat te informe sobre tu compra y atienda tus consultas, reclamos y solicitudes de arrepentimiento.</li>
+      <li><strong>Correo electrónico:</strong> lo recibe y conserva CanCat para gestionar tu pedido y sus comunicaciones (avisos del pedido, consultas, reclamos y arrepentimiento). <strong>No se comparte con los comercios</strong>, ni con los candidatos ni con el vendedor. Si dejás tu correo para que te avisemos de una alternativa cuando ningún comercio pudo tomar el pedido, también lo conserva CanCat y solo lo usamos para ese único aviso.</li>
+      <li><strong>Nombre, teléfono, domicilio (solo para envío) y DNI/CUIT (si lo das):</strong> los pedimos recién cuando un comercio aceptó tu pedido, y los recibe solo ese comercio para venderte, facturarte y entregarte el pedido.</li>
     </ul>
     <h2>Con quién los compartimos</h2>
     <ul>
       <li><strong>Comercios candidatos:</strong> mientras buscamos quién puede tomar tu pedido, los comercios consultados solo ven los productos, las cantidades, la zona (código postal) y la modalidad de entrega. No ven tu nombre ni tus datos de contacto.</li>
-      <li><strong>Comercio vendedor:</strong> solo el comercio que aceptó tu pedido recibe tus datos personales, una vez confirmada la compra, y únicamente los necesarios para vender, facturar y entregar. Registramos cada vez que se le comparten.</li>
+      <li><strong>Comercio vendedor:</strong> solo el comercio que aceptó tu pedido recibe tus datos de entrega y facturación (no tu correo), una vez completado el pedido, y únicamente para vender, facturar y entregar. Registramos cada vez que se le comparten.</li>
       <li><strong>Proveedores de CanCat</strong> (procesamiento de pagos, envío de correos, alojamiento): solo para prestar el servicio. ${PEND('completar con los proveedores efectivamente contratados y, si corresponde, informar transferencias internacionales.')}</li>
     </ul>
     <h2>Publicidad</h2>
-    <p>El comercio vendedor no puede usar tus datos para enviarte publicidad propia salvo que lo aceptes en forma separada y opcional al comprar. Comprar no requiere ese consentimiento y podés retirarlo cuando quieras escribiendo a <a href="/ayuda">Atención al cliente</a>.</p>
+    <p>Usar tu correo para gestionar el pedido no habilita a enviarte publicidad. Solo si lo aceptás en forma separada y opcional, CanCat puede enviarte promociones del comercio vendedor, sin compartirle tu correo. Comprar no requiere ese consentimiento y podés retirarlo cuando quieras escribiendo a <a href="/ayuda">Atención al cliente</a>.</p>
     <h2>Conservación</h2><p>${PEND('plazo de conservación según obligaciones legales y fiscales, a definir con asesoramiento profesional.')}</p>
     <h2>Tus derechos</h2>
     <p>Podés pedir acceso, rectificación, actualización o supresión de tus datos desde <a href="/ayuda">Atención al cliente</a>. El titular de los datos personales tiene la facultad de ejercer el derecho de acceso a los mismos en forma gratuita a intervalos no inferiores a seis meses, salvo que se acredite un interés legítimo al efecto conforme lo establecido en el artículo 14, inciso 3 de la Ley N° 25.326. La Agencia de Acceso a la Información Pública, en su carácter de órgano de control de la Ley N° 25.326, tiene la atribución de atender las denuncias y reclamos que interpongan quienes resulten afectados en sus derechos por incumplimiento de las normas vigentes en materia de protección de datos personales.</p>

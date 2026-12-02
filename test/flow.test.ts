@@ -140,6 +140,10 @@ describe('privacidad', () => {
     await payAndConfirm(ctx, id, true, buyer());
     const v = merchantOrderView(ctx, a.merchant_id, id)!;
     expect(v.buyer.full_name).toBe('Compradora Prueba');
+    // El correo es de CanCat: el comercio vendedor no lo recibe ni queda en lo compartido.
+    expect(v.buyer.email).toBeUndefined();
+    expect(JSON.stringify(v)).not.toMatch(/compradora@ejemplo/);
+    expect(JSON.stringify(all(ctx.db, 'SELECT fields FROM buyer_data_disclosures WHERE order_id = ?', id))).not.toMatch(/email/);
     expect(v.buyer.marketing_consent).toBe(false);
     expect(all(ctx.db, 'SELECT * FROM buyer_data_disclosures WHERE order_id = ?', id)).toHaveLength(1);
     // Otro comercio no puede ver el pedido.
