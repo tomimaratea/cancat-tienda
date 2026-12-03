@@ -40,6 +40,9 @@ export function migrate(db: DB): DB {
   // Vendedor directo CanCat (respaldo de última instancia): no compite en el ranking.
   // Cupo real por franja horaria (null: sin límite por franja).
   if (!mcols.has('orders_per_slot')) db.exec('ALTER TABLE merchants ADD COLUMN orders_per_slot INTEGER');
+  // Cómo se avisa al comercio de un pedido nuevo: cartel que interrumpe o aviso en una esquina.
+  if (!mcols.has('alert_style')) db.exec("ALTER TABLE merchants ADD COLUMN alert_style TEXT NOT NULL DEFAULT 'cartel'");
+  if (!mcols.has('alert_sound')) db.exec('ALTER TABLE merchants ADD COLUMN alert_sound INTEGER NOT NULL DEFAULT 1');
   if (!mcols.has('is_operator')) db.exec('ALTER TABLE merchants ADD COLUMN is_operator INTEGER NOT NULL DEFAULT 0');
   const acols = new Set((db.prepare('PRAGMA table_info(assignment_attempts)').all() as { name: string }[]).map((c) => c.name));
   for (const c of ['responsible', 'reviewed_by', 'reviewed_at', 'review_note', 'offer_reason', 'review_assignee']) if (!acols.has(c)) db.exec(`ALTER TABLE assignment_attempts ADD COLUMN ${c} TEXT`);

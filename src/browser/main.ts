@@ -126,6 +126,17 @@ class Pane {
     doc.querySelectorAll('.demo, .skip').forEach((n) => n.remove()); // el aviso y el selector de demo ya están en la barra superior
     const body = this.el.querySelector('.pane-body')!;
     body.innerHTML = doc.body.innerHTML;
+    // Scripts propios de la página (aviso de pedido nuevo del comercio): innerHTML no los
+    // ejecuta. Consultan al servidor simulado con las cookies de esta vista.
+    const scripts = body.querySelectorAll<HTMLScriptElement>('script[data-run]');
+    if (scripts.length) {
+      (window as any).cancatGet = (u: string) => dispatch(app, 'GET', u, {}, this.cookieHeader()).then((r) => r.html);
+      scripts.forEach((old) => {
+        const s = document.createElement('script');
+        s.textContent = old.textContent;
+        old.replaceWith(s);
+      });
+    }
     if (this.visible) {
       document.title = doc.title || 'Demo tienda CanCat';
       if (toTop) {

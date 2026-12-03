@@ -581,3 +581,30 @@ ver `docs/checklist-salida-piloto.md`.
 - Revisores y quien registra devoluciones escriben su nombre a mano (no hay usuarios
   individuales todavía).
 
+
+## 14. Aviso de pedido nuevo al comercio (2026-12-03)
+
+Pedido de Tomi: que el comercio se entere cuando le entra un pedido, con pop up y sonido o con un
+cartel grande que interrumpa, al estilo de las apps de delivery.
+
+- **Dos estilos, a elección de cada comercio** (panel → "Cómo te avisamos de un pedido nuevo"):
+  cartel grande en el medio de la pantalla que bloquea hasta que lo atiende (por defecto), o
+  aviso en una esquina que deja seguir trabajando. Sonido activado o no. Botón "Probar aviso".
+- **Qué muestra:** zona, modalidad, productos y la cuenta regresiva del plazo para responder. Se
+  puede **aceptar desde el mismo cartel**, ir al detalle o dejarlo para después. Nada del
+  comprador.
+- **Cómo se entera:** cualquier página del portal de comercios consulta cada 5 segundos
+  `/comercio/ofertas/estado`, sin recargar. El sonido (generado en el navegador, sin archivos)
+  se repite cada 3 segundos hasta que lo atiende; el título de la pestaña muestra "(1) Nuevo
+  pedido" y en celulares vibra si el navegador lo permite.
+- **Límites:** solo avisa con el portal abierto en el navegador. Los navegadores no dejan sonar
+  hasta que la persona toca la página una vez: si hace falta, el aviso muestra "Activar sonido".
+  Avisos con la pestaña cerrada (notificaciones push, WhatsApp o SMS) requieren un proveedor y
+  quedan pendientes.
+
+**Comprobado:** `tsc` sin errores; `vitest` con 108 tests (2 nuevos: estado de ofertas sin datos
+del comprador y preferencia de aviso). En Chromium con el servidor de demo: el cartel aparece al
+abrir el panel con una oferta pendiente y aparece solo, sin recargar, cuando entra otra; suena
+(6 tonos en 3,5 s); "Después" no lo vuelve a mostrar; "Aceptar pedido" acepta la oferta; el modo
+esquina y la prueba funcionan en tablet y celular. En la demo navegable el cartel aparece al
+pasar a la vista Comercio y aceptar desde ahí actualiza al comprador. Sin errores de consola.

@@ -3,7 +3,7 @@ import { RESPONSIBLES } from '../../config/defaults.js';
 import { listReasons } from '../../services/issues.js';
 import { deliveredByMerchant, VERIFICATION_LABEL } from '../../services/delivery.js';
 import { Ctx } from '../../context.js';
-import { all, get } from '../../db/index.js';
+import { all, get, run } from '../../db/index.js';
 import { STATUS_LABEL } from '../../domain/states.js';
 import { OfferError, offerNext, respondToOffer } from '../../services/assignment.js';
 import { money } from '../../services/core.js';
@@ -12,7 +12,8 @@ import {
   merchantOrders, merchantOrderView, merchantReportInvoice, merchantUpdateFulfillment, pendingOffersForMerchant, updateInventory, escalatePaidCancellation,
 } from '../../services/orders.js';
 import { cookies, setCookie } from '../cookies.js';
-import { errorsBox, fmtDate, html, layout, Raw } from '../html.js';
+import { errorsBox, fmtDate, html, layout, raw, Raw } from '../html.js';
+import { OFFER_ALERT_JS } from '../offer-alert.js';
 
 /**
  * Portal de comercios. En la demo se entra eligiendo un comercio ficticio.
@@ -20,7 +21,9 @@ import { errorsBox, fmtDate, html, layout, Raw } from '../html.js';
  */
 export function merchantRoutes(ctx: Ctx): Router {
   const r = Router();
-  const page = (title: string, body: Raw) => layout({ title, demo: ctx.demoMode, section: 'comercio' }, body);
+  // Con un comercio identificado, todas sus páginas avisan cuando le entra un pedido nuevo.
+  const alertRoot = (m: any) => html`<div id="offer-alert-root" data-merchant="${m.id}" data-style="${m.alert_style ?? 'cartel'}" data-sound="${m.alert_sound === 0 ? '0' : '1'}" data-interval="5000"></div><script data-run>${raw(OFFER_ALERT_JS)}</script>`;
+  const page = (title: string, body: Raw, m?: any) => layout({ title, demo: ctx.demoMode, section: 'comercio' }, m ? html`${body}${alertRoot(m)}` : body);
 
   r.use((req, res, next) => {
     if (!ctx.demoMode) {
@@ -77,7 +80,7 @@ export function merchantRoutes(ctx: Ctx): Router {
       <h2>Pedidos para aceptar</h2>
       <p class="small muted">Solo ves productos, cantidades y zona. Los datos del comprador se comparten si aceptás y la compra se confirma.</p>
       ${offers.length === 0 ? html`<p class="card muted">No hay pedidos para responder.</p>` : offers.map((o: any) => html`
-        <div class="card" style="margin-bottom:12px"><p><strong>Zona:</strong> CP ${o.postal_code} ${o.locality ?? ''} · <strong>${o.delivery_method === 'envio' ? 'Envío a domicilio' : 'Retiro en el local'}</strong> · Responder antes de ${fmtDate(o.deadline_at)}</p>
+        <div class="card" id="oferta-${o.attempt_id}" style="margin-bottom:12px"><p><strong>Zona:</strong> CP ${o.postal_code} ${o.locality ?? ''} · <strong>${o.delivery_method === 'envio' ? 'Envío a domicilio' : 'Retiro en el local'}</strong> · Responder antes de ${fmtDate(o.deadline_at)}</p>
         <ul>${o.items.map((i: any) => html`<li>${i.quantity} × ${i.name_snapshot} (${i.presentation_snapshot}) · ${i.sku}</li>`)}</ul>
         <form method="post" action="/comercio/ofertas/${o.attempt_id}"><button name="decision" value="aceptar">Aceptar y reservar stock</button></form>
         <details style="margin-top:10px"><summary>No puedo tomarlo</summary>
@@ -87,6 +90,16 @@ export function merchantRoutes(ctx: Ctx): Router {
           <div style="flex:1;min-width:200px"><label for="reason-${o.attempt_id}">Detalle (obligatorio si elegís "otro")</label><input id="reason-${o.attempt_id}" name="reason"></div>
           <button class="secondary">Rechazar</button>
         </form></details></div>`)}
+      <details class="card" style="margin:12px 0"><summary><strong>Cómo te avisamos de un pedido nuevo</strong> · ${m.alert_style === 'popup' ? 'aviso en una esquina' : 'cartel en el medio de la pantalla'}${m.alert_sound === 0 ? ', sin sonido' : ', con sonido'}</summary>
+        <form method="post" action="/comercio/avisos">
+          <fieldset><legend class="sr-only">Tipo de aviso</legend><div class="choices">
+            <label class="choice"><input type="radio" name="style" value="cartel" ${raw(m.alert_style !== 'popup' ? 'checked' : '')}><span><strong>Cartel grande</strong><span class="small muted">Aparece en el medio de la pantalla e interrumpe lo que estés haciendo hasta que lo atiendas.</span></span></label>
+            <label class="choice"><input type="radio" name="style" value="popup" ${raw(m.alert_style === 'popup' ? 'checked' : '')}><span><strong>Aviso en una esquina</strong><span class="small muted">Aparece abajo a la derecha y te deja seguir trabajando.</span></span></label>
+          </div></fieldset>
+          <label class="inline"><input type="checkbox" name="sound" value="1" ${raw(m.alert_sound !== 0 ? 'checked' : '')}> <span>Sonido hasta que lo atiendas</span></label>
+          <p class="small muted">Dejá esta página abierta: revisamos cada 5 segundos. El navegador solo deja sonar después de que toques la página una vez; si hace falta, el aviso muestra "Activar sonido".</p>
+          <p class="row"><button>Guardar</button><button type="button" class="secondary" data-offer-alert-test>Probar aviso</button></p>
+        </form></details>
       <h2>Mis pedidos</h2>
       <div class="tablewrap"><table><thead><tr><th>Pedido</th><th>Estado</th><th>Total</th><th>Factura</th><th></th></tr></thead><tbody>
       ${orders.map((o: any) => html`<tr><td>${o.public_code}</td><td>${STATUS_LABEL[o.status as keyof typeof STATUS_LABEL]}${o.is_simulation ? html` <span class="badge sim">simulado</span>` : ''}</td><td>${money(o.total_cents)}</td><td>${o.is_simulation ? 'No corresponde (demo)' : o.invoice_status}</td><td><a href="/comercio/pedidos/${o.id}" aria-label="Ver pedido ${o.public_code}">Ver</a></td></tr>`)}
@@ -94,7 +107,7 @@ export function merchantRoutes(ctx: Ctx): Router {
       <h2>Consultas y reclamos derivados por CanCat</h2>
       ${tickets.length ? html`<ul>${tickets.map((t: any) => html`<li>${t.code} · ${t.kind} · pedido ${t.public_code ?? '-'} · ${t.status}: ${t.message}</li>`)}</ul>` : html`<p>Sin derivaciones.</p>`}
       <h2>Solicitudes de arrepentimiento</h2>
-      ${withdrawals.length ? html`<ul>${withdrawals.map((w: any) => html`<li>${w.code} · pedido ${w.public_code ?? '-'} · ${fmtDate(w.created_at)} · ${w.status}</li>`)}</ul>` : html`<p>Sin solicitudes.</p>`}`));
+      ${withdrawals.length ? html`<ul>${withdrawals.map((w: any) => html`<li>${w.code} · pedido ${w.public_code ?? '-'} · ${fmtDate(w.created_at)} · ${w.status}</li>`)}</ul>` : html`<p>Sin solicitudes.</p>`}`, m));
   });
 
   r.post('/ofertas/:id', auth, async (req, res, next) => {
@@ -107,6 +120,25 @@ export function merchantRoutes(ctx: Ctx): Router {
       if (e instanceof OfferError) return res.redirect(303, `/comercio/panel?msg=${encodeURIComponent(e.message)}`);
       next(e);
     }
+  });
+
+  /** Ofertas pendientes para el aviso de pedido nuevo. Solo zona, modalidad y productos. */
+  r.get('/ofertas/estado', auth, (_req, res) => {
+    const m = res.locals.merchant;
+    const ofertas = pendingOffersForMerchant(ctx, m.id).map((o: any) => ({
+      id: String(o.attempt_id), cp: o.postal_code, localidad: o.locality ?? '', modo: o.delivery_method, vence: o.deadline_at,
+      items: o.items.map((i: any) => ({ cantidad: i.quantity, nombre: i.name_snapshot })),
+    }));
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(JSON.stringify({ ofertas, estilo: m.alert_style ?? 'cartel', sonido: m.alert_sound !== 0 }));
+  });
+
+  r.post('/avisos', auth, (req, res) => {
+    const m = res.locals.merchant;
+    const style = req.body.style === 'popup' ? 'popup' : 'cartel';
+    run(ctx.db, 'UPDATE merchants SET alert_style = ?, alert_sound = ?, updated_at = ? WHERE id = ?', style, req.body.sound === '1' ? 1 : 0, ctx.clock.now().toISOString(), m.id);
+    res.redirect(303, '/comercio/panel');
   });
 
   r.get('/pedidos/:id', auth, (req, res) => {
@@ -158,7 +190,7 @@ export function merchantRoutes(ctx: Ctx): Router {
         <form method="post" action="/comercio/pedidos/${order.id}/factura" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
           <div><label for="type">Tipo</label><select id="type" name="type"><option>B</option><option>A</option><option>C</option></select></div>
           <div><label for="number">Número</label><input id="number" name="number" placeholder="00001-00000001"></div>
-          <button>Informar factura</button></form></div>`}` : ''}`));
+          <button>Informar factura</button></form></div>`}` : ''}`, m));
   });
 
   r.post('/pedidos/:id/estado', auth, async (req, res) => {
@@ -201,7 +233,7 @@ export function merchantRoutes(ctx: Ctx): Router {
         <input aria-label="Stock" type="number" min="0" name="quantity" value="${r.quantity ?? 0}" style="width:90px">
         <label class="inline"><input type="checkbox" name="offered" value="1" ${r.offered === 0 ? '' : 'checked'}> Ofrecido</label>
         <button class="secondary">Guardar</button></form></td></tr>`)}
-      </tbody></table></div>`));
+      </tbody></table></div>`, m));
   });
 
   r.post('/inventario', auth, (req, res) => {

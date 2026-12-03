@@ -1,5 +1,6 @@
 import { STORE_CONFIG } from '../config/defaults.js';
 import { CANCAT_LOGO_SVG } from './brand-logo.js';
+import { OFFER_ALERT_CSS } from './offer-alert.js';
 
 /** Escapa texto para HTML. Todo dato variable pasa por acá. */
 export function h(v: unknown): string {
@@ -141,7 +142,7 @@ dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:0}d
 @media (max-width:520px){dl.kv{grid-template-columns:1fr}dl.kv dd{margin-bottom:6px}}
 details>summary{cursor:pointer;font-weight:600}
 pre{white-space:pre-wrap;word-break:break-word;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:13px}
-`;
+${OFFER_ALERT_CSS}`;
 
 export interface LayoutOpts {
   title: string;
