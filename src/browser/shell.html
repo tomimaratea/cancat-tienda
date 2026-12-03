@@ -1,0 +1,43 @@
+<title>Demo tienda CanCat</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;700&display=swap">
+<style>
+/* VOICE work: herramienta de prueba para el equipo de CanCat
+   IDEA una sola vista a la vez; la tienda es la principal y las vistas internas se eligen con un selector
+   COLOUR identidad de cancat.com.ar: negro de su barra (#171717), verde CanCat (#5eb132), gris claro de fondo
+   TYPE Poppins, la tipografía de cancat.com.ar
+   LAYOUT barra fija arriba; debajo, la vista elegida a todo el ancho, con el scroll normal de la página */
+[hidden]{display:none!important}
+html{scroll-padding-top:120px}
+body{margin:0;background:var(--bg,#f5f5f5);color:var(--ink,#1b1c1c);font:16px/1.5 Poppins,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#shellbar{position:sticky;top:0;z-index:10;background:#171717;color:#fff;border-bottom:3px solid #5eb132;padding:8px max(16px,env(safe-area-inset-left,0px));padding-top:calc(8px + env(safe-area-inset-top,0px));display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+#shellbar .brand{display:inline-flex;align-items:center}#shellbar .brand img{height:28px;width:auto;display:block}#shellbar .tag{background:#ffd27a;color:#3b2a00;border-radius:999px;padding:1px 10px;font-size:13px;font-weight:700}
+#shellbar .note{font-size:13px;opacity:.9;flex:1 1 240px}
+#shellbar button{background:transparent;color:#fff;border:1px solid #8a847b;border-radius:8px;padding:6px 12px;font:inherit;font-size:14px;font-weight:500;cursor:pointer;min-height:36px;display:inline-flex;align-items:center}
+#shellbar button:hover{background:rgba(255,255,255,.1)}
+#shellbar button:focus-visible{outline:3px solid #8ab4ff;outline-offset:2px}
+#shellbar .modes{display:flex;gap:4px;flex-wrap:wrap}#shellbar .modes .label{font-size:13px;opacity:.85;align-self:center;margin-right:2px}
+#shellbar .modes button[aria-pressed=true]{background:#5eb132;border-color:#5eb132;color:#1b1c1c;font-weight:700}
+.pane-body{min-height:60vh}
+@media (min-width:701px){#pane-tienda .added-toast{top:calc(var(--shellbar-h,64px) + 8px)}}
+@media (max-width:700px){#shellbar .modes .label{display:none}#shellbar button{padding:6px 10px}#shellbar{position:static}html{scroll-padding-top:0}#shellbar .note{flex-basis:100%;order:3}}
+#boot{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg,#f5f5f5);z-index:20}
+#boot div{text-align:center;max-width:420px;padding:16px}
+</style>
+<div id="shellbar">
+  <span class="brand" id="shell-logo" role="img" aria-label="CanCat"></span><span class="tag">DEMO</span>
+  <span class="note">Comercios, compradores, pagos y envíos ficticios. Todo corre en tu navegador: no se compra ni se envía nada real.</span>
+  <div class="modes" role="group" aria-label="Ver la demo como">
+    <span class="label">Ver como:</span>
+    <button type="button" data-mode="tienda" aria-pressed="true">Comprador</button>
+    <button type="button" data-mode="comercio" aria-pressed="false">Comercio</button>
+    <button type="button" data-mode="admin" aria-pressed="false">CanCat</button>
+  </div>
+  <button type="button" id="back" aria-label="Volver a la página anterior">← Atrás</button>
+  <button type="button" id="reset">Reiniciar demo</button>
+</div>
+<section class="pane" id="pane-tienda" aria-label="Vista del comprador"><div class="pane-body"></div></section>
+<section class="pane" id="pane-comercio" aria-label="Vista del comercio" hidden><div class="pane-body"></div></section>
+<section class="pane" id="pane-admin" aria-label="Vista de CanCat" hidden><div class="pane-body"></div></section>
+<div id="boot"><div><p><strong>Preparando la demo de CanCat…</strong></p><p id="boot-status" role="status">Cargando…</p></div></div>
+<script>/*APP_JS*/</script>
