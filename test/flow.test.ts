@@ -144,7 +144,7 @@ describe('privacidad', () => {
     expect(v.buyer.email).toBeUndefined();
     expect(JSON.stringify(v)).not.toMatch(/compradora@ejemplo/);
     expect(JSON.stringify(all(ctx.db, 'SELECT fields FROM buyer_data_disclosures WHERE order_id = ?', id))).not.toMatch(/email/);
-    expect(v.buyer.marketing_consent).toBe(false);
+    expect(v.buyer).not.toHaveProperty("marketing_consent"); // el consentimiento queda en CanCat
     expect(all(ctx.db, 'SELECT * FROM buyer_data_disclosures WHERE order_id = ?', id)).toHaveLength(1);
     // Otro comercio no puede ver el pedido.
     const other = get<any>(ctx.db, 'SELECT id FROM merchants WHERE id != ? LIMIT 1', a.merchant_id).id;

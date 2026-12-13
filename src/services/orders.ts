@@ -561,15 +561,16 @@ export function merchantOrderView(ctx: Ctx, merchantId: string, orderId: string)
     // El correo del comprador es de CanCat: nunca se comparte con el comercio (ni candidato ni
     // vendedor). Las comunicaciones del pedido las envía CanCat. Si algún día hiciera falta
     // compartirlo para concretar la venta, es una decisión pendiente: no se habilita acá.
+    // El consentimiento de promociones tampoco sale de CanCat: para el comercio no es información
+    // operativa, así que no forma parte de esta vista.
     buyer = {
       full_name: b.full_name,
       phone: b.phone,
       document_number: b.document_number,
       street_address: order.delivery_method === 'envio' ? b.street_address : null,
       address_notes: order.delivery_method === 'envio' ? b.address_notes : null,
-      marketing_consent: !!b.marketing_consent,
     };
-    const fields = Object.keys(buyer).filter((k) => buyer[k] !== null && k !== 'marketing_consent').join(',');
+    const fields = Object.keys(buyer).filter((k) => buyer[k] !== null).join(',');
     if (!get(ctx.db, 'SELECT 1 FROM buyer_data_disclosures WHERE order_id = ? AND merchant_id = ?', orderId, merchantId)) {
       run(
         ctx.db,

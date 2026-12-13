@@ -158,11 +158,7 @@ export function merchantRoutes(ctx: Ctx): Router {
       ${order.discount_cents ? html`<p class="small">Cupón ${order.coupon_code} (${order.origin}): descuento de ${money(order.discount_cents)} absorbido por ${order.discount_funded_by === 'cancat' ? 'CanCat, que te lo compensa' : order.discount_funded_by}.</p>` : ''}
       <div class="card"><h2>Comprador</h2>${buyer ? html`
         <p>${buyer.full_name}<br>Teléfono: ${buyer.phone}<br>DNI/CUIT: ${buyer.document_number ?? 'no informado'}
-        ${buyer.street_address ? html`<br>Domicilio: ${buyer.street_address} (CP ${order.postal_code}) ${buyer.address_notes ?? ''}` : ''}</p>
-        <p class="small ${buyer.marketing_consent ? 'ok' : 'warn'}">${buyer.marketing_consent
-          ? 'El comprador aceptó recibir promociones de tu comercio a través de CanCat. Las envía CanCat: no recibís su correo.'
-          : 'El comprador NO aceptó recibir promociones: usá estos datos solo para vender, facturar y entregar este pedido.'}</p>
-        <p class="small muted">El correo del comprador lo gestiona CanCat y no se comparte con comercios. Las comunicaciones del pedido las envía CanCat.</p>`
+        ${buyer.street_address ? html`<br>Domicilio: ${buyer.street_address} (CP ${order.postal_code}) ${buyer.address_notes ?? ''}` : ''}</p>`
         : html`<p class="muted">Los datos del comprador se comparten cuando la compra queda confirmada.</p>`}</div>
       ${buyer ? html`
       <div class="card"><h2>Entrega</h2>

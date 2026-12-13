@@ -146,6 +146,9 @@ No verifiqué ninguna integración real porque no existe ninguna.
   uso**. El código no la habilita.
 - **También a validar:** el consentimiento de promociones quedó como "CanCat envía promociones
   del comercio vendedor, sin compartir el correo".
+- **El comercio no ve ni recibe el consentimiento ni el correo:** el panel Comercio ya no muestra
+  un cartel de promociones y la vista del pedido no trae esos datos. El consentimiento queda
+  registrado solo en CanCat (comprador, fecha y evento del pedido).
 
 ## 4. Datos y configuraciones reales que faltan
 
