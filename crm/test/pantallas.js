@@ -53,7 +53,7 @@ const srv = http.createServer((q, r) => { const u = q.url.split('?')[0]; if (u =
   assert.ok(await pg.isHidden('#tabs')); assert.equal(await pg.evaluate(() => window.__t().ctl.registro.some(r => /^ventas/.test(r[1]))), false); paso('quien no es administrador no ve ni pide las compras');
   // compras
   pg = await abrir({ ventas: VENTAS }); await pg.click('#tab-compras'); await pg.waitForSelector('#cotbl tr[data-k]'); const cel = s => pg.$$eval(s, l => l.map(x => x.textContent));
-  const tot = await cel('#cotbl tr.tot:first-child td'); assert.equal(tot[0], 'Total general'); assert.deepEqual(tot.slice(2, 6), ['$ 300', '$ 1.700', '$ 900', '$ 2.900']);
+  const tot = await cel('#cotbl tr.tot:first-child td'); assert.equal(tot[0], 'Total general'); assert.deepEqual(tot.slice(1, 5), ['$ 300', '$ 1.700', '$ 900', '$ 2.900']);
   assert.equal(await pg.locator('#cotbl tr[data-k]').count(), 3); assert.match((await cel('#cotbl tr[data-k=c1]'))[0], /2 locales/); assert.match((await cel('#cotbl tr[data-k=c3]'))[0], /Sin local cargado/); await foto(pg, '13-compras');
   assert.deepEqual((await cel('#cotbl2 tbody tr td:last-child')), ['$ 3.700', '−$ 1.000', '$ 200', '$ 2.900']); paso('compras: total general, cliente con varios locales en una sola fila y cierre con la planilla');
   await pg.click('[data-o="2025"]'); assert.match((await cel('#cotbl tr[data-k]'))[0], /Ficticio A0/); await pg.selectOption('#com', 'Pilar'); assert.equal(await pg.locator('#cotbl tr[data-k]').count(), 1); assert.match((await cel('#cotbl tr.tot'))[1], /Total de lo filtrado/); await pg.click('#colim'); await pg.click('#cotbl tr[data-k=c2]'); assert.match(await pg.textContent('#cog2'), /C2/); paso('compras: ordenar, filtrar y comparar contra el total');
