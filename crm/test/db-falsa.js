@@ -4,7 +4,7 @@
 function crearDb(ini = {}) {
   const m = new Map(Object.entries(ini).map(([k, v]) => [k, JSON.stringify(v)])), oyentes = new Set(), reservas = new Map(), registro = [];
   const ctl = { m, registro, fallar: null, admin: true, datos: k => m.has(k) ? JSON.parse(m.get(k)) : undefined, claves: p => [...m.keys()].filter(k => k.startsWith(p)) };
-  const err = code => Object.assign(new Error(code), { code }), ADMIN = /^(base|versiones|copias|operaciones|bloqueo)\//;
+  const err = code => Object.assign(new Error(code), { code }), ADMIN = /^(base|versiones|copias|operaciones|bloqueo|ventas)\//;
   // Devuelve las claves en orden inverso, para no depender del orden en que se guardaron.
   const inv = v => Array.isArray(v) ? v.map(inv) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, inv(x)])) : v;
   const seg = (p, par) => { const s = p.split('/'); if (s.length % 2 !== par || s.some(x => !/^[\w\-.~:@+]+$/.test(x))) throw new TypeError('ruta inválida: ' + p); return s };

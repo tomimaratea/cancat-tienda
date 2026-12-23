@@ -6,6 +6,9 @@ const fflate = typeof require === 'function' ? require('./fflate.js') : raiz.ffl
 
 const ETAPAS = { nuevo: 'Por contactar', intento: 'Contactado sin respuesta', conversacion: 'Interesado', demo: 'Demo agendada', propuesta: 'Demo hecha, decidiendo', alta: 'Alta en curso', ganado: 'Adherido', perdido: 'No interesado', descartado: 'Descartado', pausa: 'Recontactar más adelante' };
 const TIPOS = { pet: 'Pet shop', vet: 'Veterinaria', agro: 'Forrajería', grooming: 'Peluquería canina' };
+/* Estado comercial: qué relación de compra tiene hoy el local con CanCat. No es la etapa del embudo. */
+const ESTADOS = { compra: 'Compra', sincompra: 'Activo sin compras', inactivo: 'Inactivo', nunca: 'Nunca compró' };
+const estadoCom = (p, est) => { const k = est?.ec || p.ec || ''; return ESTADOS[k] ? k : '' };
 const ETIQUETA_CLIENTE = 'cliente cancat';
 
 /* Campos. de:'base' = datos del comercio, los puede actualizar una importación.
@@ -24,6 +27,7 @@ const CAMPOS = [
   { k: 'h', l: 'Horario', de: 'base', alias: ['horarios'], ej: 'Lun a sáb 9 a 20' },
   { k: 'cu', l: 'CUIT', de: 'base', alias: ['nro cuit'] },
   { k: 'co', l: 'Código de cliente', de: 'base', alias: ['codigo', 'codigo cliente', 'cod cliente', 'cod', 'nro cliente'] },
+  { k: 'ec', l: 'Estado comercial', de: 'base', alias: ['estado', 'estado del cliente'], ej: 'Compra' },
   { k: 'la', l: 'Latitud', de: 'base', alias: ['lat'] },
   { k: 'lo', l: 'Longitud', de: 'base', alias: ['lng', 'lon', 'long'] },
   { k: 'f', l: 'Etiquetas', de: 'base', alias: ['etiqueta', 'tags'], ej: 'referido; esquina' },
@@ -145,6 +149,7 @@ function proteccion(p, est, hoy) {
   if (s.s === 'ganado') r.push('adherido a la red');
   if (s.s === 'alta') r.push('alta en curso');
   if ((p.f || []).some(t => norm(t) === ETIQUETA_CLIENTE)) r.push('cliente activo de CanCat');
+  else if (estadoCom(p, s) === 'compra') r.push('compra a CanCat');
   if (s.ag && (!s.agu || s.agu >= hoy)) r.push('acuerdo comercial vigente');
   if (s.op) r.push('pedidos u operaciones en curso');
   return r;
@@ -269,6 +274,7 @@ function leerFila(celdas, mapa, nro, munis) {
     switch (k) {
       case 'i': base.i = v; break;
       case 't': { const t = tipoDe(v); if (t) base.t = t; else no('Tipo desconocido.'); break }
+      case 'ec': { const s = buscarClave(ESTADOS, v); if (s) base.ec = s; else no(`Estado desconocido (puede ser: ${Object.values(ESTADOS).join(', ')}).`); break }
       case 'm': { const r = munis.get(claveMuni(v)); base.m = r ? r.m : v; if (r) base.c = r.c; else av(k, v, 'El municipio no figura en el CRM: revisá si está bien escrito. Se carga igual.'); break }
       case 'p': case 'g_t': { const d = v.replace(/\D/g, ''); if (/\d[.,]\d+e\+?\d+/i.test(v)) no('Excel redondeó el teléfono.'); else if (d.length < 6 || !/^[\d\s+().\-/;,|a-zA-Z:°º*]+$/.test(v)) no('Teléfono inválido.'); else if (k === 'p') base.p = v; else ges.t = v; break }
       case 'e': if (/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(v)) base.e = v.toLowerCase(); else no('Correo inválido.'); break;
@@ -355,7 +361,8 @@ function fusionar(act, nue) {
     else if (k === 'm' && claveMuni(act.m) === claveMuni(v)) continue;
     else if (k === 'ig' && claveIg(act.ig) === claveIg(v)) continue;
     else if (String(act[k] ?? '').toLowerCase() === String(v).toLowerCase() && (k === 'e' || k === 'w') || String(act[k] ?? '') === String(v)) continue;
-    cambios.push({ campo: c.l, antes: Array.isArray(act[k]) ? act[k].join('; ') : act[k] ?? '', despues: Array.isArray(v) ? v.join('; ') : v }); p[k] = v; if (k === 'm') p.c = nue.c || '' }
+    const ver = x => Array.isArray(x) ? x.join('; ') : k === 'ec' ? ESTADOS[x] || '' : x ?? '';
+    cambios.push({ campo: c.l, antes: ver(act[k]), despues: ver(v) }); p[k] = v; if (k === 'm') p.c = nue.c || '' }
   if (p.la !== act.la || p.lo !== act.lo) ubicar(p);
   return { p, cambios };
 }
@@ -379,13 +386,13 @@ const firmaPlan = p => huella(canon([p.modo, p.cuenta, p.eliminar, p.conservar.m
 
 /* ---------- salidas ---------- */
 function filasExportar(lista, estado) {
-  const val = (p, k) => { const s = estado(p.i) || {}; if (!k.startsWith('g_')) return k === 't' ? TIPOS[p.t] || '' : k === 'f' ? (p.f || []).join('; ') : p[k] ?? ''; const v = s[k.slice(2)]; return k === 'g_s' ? ETAPAS[v || 'nuevo'] : k === 'g_ag' || k === 'g_op' ? (v ? 'Sí' : '') : v ?? '' };
+  const val = (p, k) => { const s = estado(p.i) || {}; if (!k.startsWith('g_')) return k === 't' ? TIPOS[p.t] || '' : k === 'f' ? (p.f || []).join('; ') : k === 'ec' ? ESTADOS[estadoCom(p, s)] || '' : p[k] ?? ''; const v = s[k.slice(2)]; return k === 'g_s' ? ETAPAS[v || 'nuevo'] : k === 'g_ag' || k === 'g_op' ? (v ? 'Sí' : '') : v ?? '' };
   return [CAMPOS.map(c => c.l), ...lista.map(p => CAMPOS.map(c => val(p, c.k)))];
 }
 const filasHistorial = (lista, estado) => [['ID CRM', 'Nombre comercial', 'Fecha', 'Desde', 'Hacia'], ...lista.flatMap(p => ((estado(p.i) || {}).h || []).map(h => [p.i, p.n || '', h.at || '', ETAPAS[h.from] || h.from || '', ETAPAS[h.to] || h.to || '']))];
 const filasPlantilla = () => [CAMPOS.filter(c => c.k !== 'i').map(c => c.l + (c.req ? ' *' : '')), CAMPOS.filter(c => c.k !== 'i').map(c => c.ej || '')];
 const filasInforme = inc => [['Fila', 'Resultado', 'Campo', 'Valor', 'Detalle'], ...inc.map(x => [x.fila, { error: 'Error: no se carga', aviso: 'Aviso', omitida: 'Omitida' }[x.nivel], x.campo, x.valor, x.msg])];
 
-const api = { ETAPAS, TIPOS, CAMPOS, CAMPO, LIMITES, norm, huella, canon, rasgos, comparar, proteccion, leerCSV, escribirCSV, leerXLSX, escribirXLSX, leerArchivo, decodificar, sugerirMapeo, filaEncabezado, errorMapeo, planImportar, planEliminar, planRestaurar, firmaPlan, filasExportar, filasHistorial, filasPlantilla, filasInforme };
+const api = { ETAPAS, TIPOS, ESTADOS, estadoCom, CAMPOS, CAMPO, LIMITES, norm, huella, canon, rasgos, comparar, proteccion, leerCSV, escribirCSV, leerXLSX, escribirXLSX, leerArchivo, decodificar, sugerirMapeo, filaEncabezado, errorMapeo, planImportar, planEliminar, planRestaurar, firmaPlan, filasExportar, filasHistorial, filasPlantilla, filasInforme };
 if (typeof module === 'object' && module.exports) module.exports = api; else raiz.CRMNucleo = api;
 })(typeof window === 'undefined' ? globalThis : window);

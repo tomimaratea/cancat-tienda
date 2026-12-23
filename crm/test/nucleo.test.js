@@ -72,3 +72,10 @@ test('exportar y volver a importar en Reemplazar no cambia nada', () => {
   const f = N.filasExportar(act, i => crm[i]).map(r => r.map(String)), r = plan(f.slice(1), act, 'reemplazar', { enc: f[0], crm });
   assert.equal(r.vacio, true); assert.deepEqual(r.resultado, act);
 });
+test('estado comercial: se importa, se exporta y el de la ficha manda sobre el de la lista', () => {
+  const act = [p('n10001', { n: 'Can', a: 'Paz 1', ec: 'compra' }), p('n10002', { n: 'Gato', a: 'Paz 2' })], enc = ['ID CRM', 'Nombre comercial', 'Municipio', 'Estado comercial'];
+  const r = plan([['n10001', 'Can', 'Escobar', 'inactivo'], ['n10002', 'Gato', 'Escobar', 'cualquiera']], act, 'actualizar', { enc });
+  assert.deepEqual(r.resultado.map(x => x.ec), ['inactivo', undefined]); assert.deepEqual(r.items[0].cambios, [{ campo: 'Estado comercial', antes: 'Compra', despues: 'Inactivo' }]); assert.ok(r.incidencias.some(x => /Estado desconocido/.test(x.msg)));
+  assert.equal(N.estadoCom(act[0], { ec: 'inactivo' }), 'inactivo'); const f = N.filasExportar(act, i => i === 'n10002' ? { ec: 'sincompra' } : null), c = f[0].indexOf('Estado comercial'); assert.deepEqual([f[1][c], f[2][c]], ['Compra', 'Activo sin compras']);
+  assert.deepEqual(N.proteccion(act[0], null, '2026-12-23'), ['compra a CanCat']); assert.deepEqual(N.proteccion(act[0], { ec: 'inactivo' }, '2026-12-23'), []);
+});
