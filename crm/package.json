@@ -1,0 +1,7 @@
+{
+  "name": "cancat-crm",
+  "private": true,
+  "description": "Página del CRM de comercios de CanCat",
+  "scripts": { "test": "node --test test/nucleo.test.js test/almacen.test.js", "test:pantallas": "node test/pantallas.js" },
+  "engines": { "node": ">=20" }
+}

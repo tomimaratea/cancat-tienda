@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CRM comercios AMBA</title>
+<meta name="claude:search" content="CRM con embudo de ventas para sumar pet shops, veterinarias, forrajerías y peluquerías caninas del AMBA a la red CanCat. Se filtra la lista, se registra el seguimiento de cada comercio y se administra la base: importar CSV o Excel, exportar, eliminar y restaurar copias. También: prospectos, pipeline, base de comercios.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: herramienta de trabajo comercial, clara y rápida, como una planilla de ventas bien hecha.
+   IDEA: el embudo es una cinta de etapas; cada comercio avanza de izquierda a derecha.
+   PICTURE: el embudo mismo (barras por etapa con conversión) arriba, la lista de trabajo debajo.
+   COLOUR and TYPE: fondo blanco, tinta casi negra, cobalto dominante, coral para "adherido". Outfit + Inter.
+   LAYOUT: banda del embudo a todo el ancho, filtros en una fila que envuelve, tabla paginada, ficha lateral. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1220);--panel:light-dark(#f4f6fb,#181c2e);--line:light-dark(#dfe3ee,#2a3048);--ink:light-dark(#141726,#e9ecf6);--mute:light-dark(#5b6178,#a2a9c2);--blue:light-dark(#2348d6,#7c95ff);--blue2:light-dark(#dfe6ff,#25306a);--coral:light-dark(#e8522f,#ff8a6a);--red:light-dark(#a3323a,#f08a91);--ok:light-dark(#1f7a4d,#6fd3a0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,sans-serif;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(28px,4vw,44px);font-weight:700}h2{font-size:22px;font-weight:600}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+.top{background:var(--panel);border-bottom:1px solid var(--line)}
+.sub{color:var(--mute);margin:6px 0 18px;max-width:75ch}
+.funnel{display:grid;gap:6px}
+.st{display:grid;grid-template-columns:minmax(120px,190px) minmax(0,1fr) 120px;align-items:center;gap:10px;background:none;border:0;padding:4px 6px;border-radius:8px;color:inherit;font:inherit;text-align:left;cursor:pointer;min-height:40px}
+.st:hover,.st.on{background:var(--blue2)}
+.st .bar{height:22px;border-radius:5px;background:var(--blue);min-width:3px}
+.st.lost .bar{background:var(--mute)}.st.won .bar{background:var(--coral)}
+.st .n{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;font-size:14px}
+.st .n b{font-size:16px}.st .n small{color:var(--mute)}
+.fgrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:28px}
+.side{display:grid;gap:10px;align-content:start}
+.kpi{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.kpi b{font:700 28px Outfit,sans-serif;display:block}.kpi span{color:var(--mute);font-size:14px}
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+input,select,textarea{font:16px Inter,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:44px}
+textarea{width:100%;min-height:90px}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+#q{flex:1 1 220px}
+.chk{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--mute);min-height:44px}
+.btn{font:600 15px Inter,sans-serif;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:9px 14px;min-height:44px;cursor:pointer}
+.btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}
+.count{color:var(--mute);font-size:14px;margin:0 0 8px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{font-weight:600;text-align:left;color:var(--mute);font-size:13px;border-bottom:1px solid var(--line);padding:8px 6px}
+td{border-bottom:1px solid var(--line);padding:8px 6px;vertical-align:top}
+tbody tr{cursor:pointer}tbody tr:hover{background:var(--panel)}
+.nm{font-weight:600}.muted{color:var(--mute);font-size:13px}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pill{display:inline-block;font-size:12px;font-weight:600;border-radius:99px;padding:2px 9px;background:var(--blue2);color:var(--ink);white-space:nowrap}
+.pill.won{background:var(--coral);color:#fff}.pill.lost{background:var(--line)}
+.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:5px;padding:0 5px;margin:2px 3px 0 0;color:var(--mute)}
+.late{color:var(--red);font-weight:600}
+.pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.note{border-left:3px solid var(--coral);padding:8px 12px;background:var(--panel);border-radius:0 8px 8px 0;font-size:14px;margin:0 0 14px}
+dialog{border:0;padding:0;margin:0 0 0 auto;height:100%;max-height:100%;width:min(560px,100%);background:var(--bg);color:var(--ink);box-shadow:-8px 0 40px #0004}
+dialog::backdrop{background:#0006}
+.dh{position:sticky;top:0;background:var(--panel);padding:16px 18px;border-bottom:1px solid var(--line);display:flex;gap:10px;justify-content:space-between;align-items:start}
+.db{padding:16px 18px;display:grid;gap:14px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+label{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+.links{display:flex;flex-wrap:wrap;gap:8px}.links a{color:var(--blue);font-weight:600;font-size:14px}
+.hist{font-size:13px;color:var(--mute);display:grid;gap:4px;margin:0;padding-left:18px}
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px}
+.how div{border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:14px}
+.how b{font-family:Outfit,sans-serif;font-size:16px;display:block;margin-bottom:4px}
+.scroll{overflow-x:auto}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+.ck{width:44px}.ck input,.opt input,.chk input,.conf input[type=checkbox]{width:20px;height:20px;min-height:0;padding:0;accent-color:var(--blue);flex:none}
+.selbar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;background:var(--blue2);border-radius:8px;padding:6px 12px;margin:0 0 10px;font-size:14px}
+.btn:disabled{opacity:.5;cursor:not-allowed}.btn.bad{background:var(--red);border-color:var(--red);color:light-dark(#fff,#141726)}
+.acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:14px}
+.act{display:flex;flex-direction:column;justify-content:flex-start;font:inherit;color:inherit;text-align:left;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--bg);cursor:pointer;font-size:14px;min-height:44px}.act:hover{background:var(--blue2)}.act b{font-family:Outfit,sans-serif;font-size:16px;display:block;margin-bottom:4px}
+#adm{width:min(1040px,100%)}.db h3{font-size:17px}.db p{margin:0}
+.opt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:14px;color:var(--ink);cursor:pointer}.opt:has(input:checked){border-color:var(--blue);background:var(--blue2)}.opt:has(input:disabled){opacity:.55;cursor:default}.opt b{display:block;font-size:15px}
+.opts{display:grid;gap:8px;border:0;margin:0;padding:0}.opts legend{font-weight:600;padding:0;margin-bottom:6px}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px}.nums .kpi{padding:10px 12px}.nums .kpi b{font-size:24px}.nums .kpi.r b{color:var(--red)}
+.map{font-size:13px}.map th{min-width:150px;vertical-align:top;color:var(--ink)}.map th select{width:100%;font-size:14px;margin-top:4px}.map td{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.box{border:1px solid var(--line);border-radius:10px;padding:0 14px}details.box summary{cursor:pointer;font-weight:600;padding:12px 0}details.box[open]{padding-bottom:12px}
+.err{border-left:3px solid var(--red);padding:8px 12px;background:var(--panel);border-radius:0 8px 8px 0;font-size:14px}
+.foot{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.conf{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:15px}
+.del{color:var(--red)}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+@media(max-width:820px){.fgrid{grid-template-columns:1fr}.side{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:600px){.st{grid-template-columns:110px minmax(0,1fr) 84px}.side{grid-template-columns:1fr 1fr}.row2{grid-template-columns:1fr}
+table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mute);font-size:13px}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<section class="band top">
+  <h1>Embudo de comercios para la red CanCat · AMBA</h1>
+  <p class="sub" id="sub">Cargando el universo de prospectos…</p>
+  <div class="fgrid">
+    <div class="funnel" id="funnel" aria-label="Etapas del embudo"></div>
+    <div><div class="side" id="kpis"></div><p id="irbase" hidden style="margin:10px 0 0"><a class="btn" href="#admsec" style="display:inline-block;text-decoration:none">Administrar base de comercios</a></p></div>
+  </div>
+</section>
+
+<section class="band">
+  <p class="note" id="dbnote" hidden></p>
+  <div class="filters">
+    <input id="q" type="search" placeholder="Buscar nombre, calle, localidad o teléfono" aria-label="Buscar">
+    <select id="fm" aria-label="Municipio"><option value="">Todos los municipios</option></select>
+    <select id="fc" aria-label="Cordón"><option value="">CABA y GBA</option><option>CABA</option><option>Conurbano (24 partidos)</option><option>Resto AMBA</option></select>
+    <select id="ft" aria-label="Tipo"><option value="">Todos los tipos</option><option value="pet">Pet shop</option><option value="vet">Veterinaria</option><option value="agro">Forrajería</option><option value="grooming">Peluquería canina</option></select>
+    <select id="fp" aria-label="Prioridad"><option value="">Toda prioridad</option><option value="A">A · zona piloto (≤15 km)</option><option value="B">B · hasta 35 km</option><option value="C">C · resto</option></select>
+    <select id="fs" aria-label="Etapa"><option value="">Todas las etapas</option></select>
+    <label class="chk"><input type="checkbox" id="fcon"> Con dato de contacto</label>
+    <label class="chk"><input type="checkbox" id="fdue"> Seguimiento vencido o para hoy</label>
+    <label class="chk"><input type="checkbox" id="fch"> Ocultar cadenas</label>
+    <button class="btn" id="clear">Limpiar filtros</button>
+  </div>
+  <p class="count" id="count"></p>
+  <div class="selbar" id="selbar" hidden><b id="seln"></b><button class="btn" id="seldel">Eliminar seleccionados</button><button class="btn" id="selno">Quitar selección</button></div>
+  <div class="scroll">
+  <table class="stack" id="tbl">
+    <thead><tr><th class="ck" id="ckh" hidden><input type="checkbox" id="ckall" aria-label="Seleccionar los comercios de esta página"></th><th>Comercio</th><th>Zona</th><th>Contacto</th><th class="num">Dist. El Cantón</th><th>Etapa</th><th>Próximo paso</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  </div>
+  <div class="pager">
+    <button class="btn" id="csv">Copiar lista filtrada (CSV)</button>
+    <button class="btn" id="add">Agregar comercio</button>
+    <button class="btn" id="prev">Anterior</button><span class="muted" id="pg"></span><button class="btn" id="next">Siguiente</button>
+  </div>
+</section>
+
+<section class="band" id="admsec" hidden>
+  <h2>Administración de base de comercios</h2>
+  <p class="sub" id="admsub"></p>
+  <div class="acts">
+    <button class="act" data-a="importar"><b>Importar comercios</b>Desde CSV o Excel, con vista previa antes de guardar.</button>
+    <button class="act" data-a="exportar"><b>Exportar comercios</b>Descargá la base completa o la lista filtrada.</button>
+    <button class="act" data-a="eliminar"><b>Eliminar comercios</b>Seleccionados, filtrados o todos los prospectos.</button>
+    <button class="act" data-a="historial"><b>Historial de importaciones</b>Quién hizo cada operación masiva, cuándo y con qué resultado.</button>
+    <button class="act" data-a="restaurar"><b>Restaurar copia de seguridad</b>Volvé a la lista de antes de una operación.</button>
+    <button class="act" data-a="plantilla"><b>Descargar plantilla de importación</b>Las columnas que entiende el CRM, con un ejemplo.</button>
+  </div>
+</section>
+
+<section class="band top">
+  <h2>Cómo se usa el embudo</h2>
+  <p class="sub">Cada comercio está en una sola etapa. Al moverlo, la ficha guarda la fecha y el cambio, así el tablero calcula cuántos llegaron a cada paso. Regla de oro: todo comercio activo tiene un próximo paso con fecha.</p>
+  <div class="how" id="how"></div>
+  <p class="muted" style="margin-top:14px">Fuente del universo: OpenStreetMap (© colaboradores de OpenStreetMap, ODbL), consultado el 7 de diciembre de 2026. Incluye comercios etiquetados como pet shop, veterinaria, forrajería y peluquería canina en CABA y los 40 municipios del AMBA. El 15 de diciembre de 2026 se sumaron 536 locales de GBA Norte relevados en Google Maps (etiqueta "google maps"). Los que falten se suman con "Agregar comercio". Distancias en línea recta desde El Cantón (Escobar).</p>
+</section>
+
+<dialog id="dlg" aria-labelledby="dt"><form method="dialog" id="frm">
+  <div class="dh"><div><h2 id="dt"></h2><p class="muted" id="dsub" style="margin:4px 0 0"></p></div><button class="btn" value="cancel" id="dclose">Cerrar</button></div>
+  <div class="db">
+    <div class="links" id="dlinks"></div>
+    <div id="newfields" class="row2" hidden>
+      <label>Nombre<input id="xn"></label>
+      <label>Tipo<select id="xt"><option value="pet">Pet shop</option><option value="vet">Veterinaria</option><option value="agro">Forrajería</option><option value="grooming">Peluquería canina</option></select></label>
+      <label>Municipio<select id="xm"></select></label>
+      <label>Dirección<input id="xa"></label>
+      <label style="grid-column:1/-1">Link de Google Maps (opcional: ubica el local y calcula distancia y prioridad)<input id="xg" placeholder="Pegá el link del local en Google Maps"></label>
+    </div>
+    <div class="row2">
+      <label>Etapa<select id="es"></select></label>
+      <label>Intentos de contacto<input id="ei" type="number" min="0" step="1"></label>
+    </div>
+    <div class="row2" id="wonrow" hidden>
+      <label>Cómo se cerró: entrega<select id="ew"><option value="">Elegir</option><option>Envío propio</option><option>Envío tercerizado</option><option>Solo retiro en local</option><option>Envío propio + retiro</option></select></label>
+      <label>Qué lo convenció<select id="ewy"><option value="">Elegir</option><option>Ventas extra sin costo fijo</option><option>Primeros pedidos garantizados</option><option>Descuento financiado por CanCat</option><option>Relación con CanCat (ya compra la marca)</option><option>Referido por otro comercio</option><option>Otro (ver notas)</option></select></label>
+    </div>
+    <label id="lostrow" hidden>Motivo<select id="el"><option value="">Elegir</option><option>No le interesa vender online</option><option>Comisión o precio</option><option>No puede hacer entregas</option><option>Ya vende en otra plataforma</option><option>No trabaja la marca CanCat</option><option>No es el momento / sin tiempo</option><option>No confía en el modelo</option><option>Local cerrado o no existe</option><option>No vende alimento</option><option>Cadena: decide casa central</option><option>Otro (ver notas)</option></select></label>
+    <div class="row2">
+      <label>Canal<select id="ec"><option value="">Elegir</option><option>WhatsApp</option><option>Llamada</option><option>Visita al local</option><option>Instagram</option><option>Correo</option><option>Referido</option></select></label>
+      <label>Contacto (persona y rol)<input id="ep" placeholder="Ej.: Laura, dueña"></label>
+    </div>
+    <div class="row2">
+      <label>Teléfono o WhatsApp<input id="et" inputmode="tel"></label>
+      <label>Próximo paso: fecha<input id="ed" type="date"></label>
+    </div>
+    <label>Próximo paso: qué<input id="ena" placeholder="Ej.: mandar demo por WhatsApp"></label>
+    <label>Notas<textarea id="en"></textarea></label>
+    <div class="row2">
+      <label>Calificación interna<select id="er"><option value="">Sin calificar</option><option value="5">5 · Excelente</option><option value="4">4 · Muy buena</option><option value="3">3 · Buena</option><option value="2">2 · Regular</option><option value="1">1 · Mala</option></select></label>
+      <label>Acuerdo vigente hasta (vacío: sin vencimiento)<input id="eagu" type="date"></label>
+    </div>
+    <div><label class="chk"><input type="checkbox" id="eag"> Tiene un acuerdo comercial vigente</label>
+    <label class="chk"><input type="checkbox" id="eop"> Tiene pedidos u operaciones en curso</label>
+    <p class="muted" id="eprot" style="margin:0"></p></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="save" value="default">Guardar</button><span class="muted" id="savemsg" style="align-self:center"></span></div>
+    <div><h3 style="font-size:16px;margin-bottom:6px">Historial</h3><ol class="hist" id="dh"></ol></div>
+  </div>
+</form></dialog>
+<dialog id="adm" aria-labelledby="at"><div class="dh"><h2 id="at"></h2><button class="btn" id="aclose">Cerrar</button></div><div class="db" id="abody"></div></dialog>
+<div id="toast" role="status"></div>
+
+<script src="fflate.js"></script>
+<script src="nucleo.js"></script>
+<script src="almacen.js"></script>
+<script>
+{
+const ST=[
+ {k:'nuevo',l:'Por contactar',d:'Todavía nadie habló con el local. Prioridad A primero (zona piloto).'},
+ {k:'intento',l:'Contactado sin respuesta',d:'Se escribió o llamó y no contestó. Sumá un intento cada vez; a los 3 intentos pasalo a "Recontactar más adelante" o probá una visita.'},
+ {k:'conversacion',l:'Interesado',d:'Contestó y quiere saber más. Siguiente paso: agendar la demo.'},
+ {k:'demo',l:'Demo agendada',d:'Tiene fecha y hora. Cargá la fecha en "Próximo paso".'},
+ {k:'propuesta',l:'Demo hecha, decidiendo',d:'Vio la demo y la propuesta. Seguimiento a las 48 h.'},
+ {k:'alta',l:'Alta en curso',d:'Dijo que sí: faltan datos legales, cobertura, stock inicial y prueba del portal.'},
+ {k:'ganado',l:'Adherido',d:'Activo en la red. Registrá cómo entrega y qué lo convenció.'},
+ {k:'perdido',l:'No interesado',d:'Dijo que no. Elegí el motivo: es lo que más enseña del embudo.'},
+ {k:'descartado',l:'Descartado',d:'No califica: cerrado, no vende alimento, duplicado o cadena que decide en casa central.'},
+ {k:'pausa',l:'Recontactar más adelante',d:'No es ahora. Poné fecha de recontacto y vuelve a la lista de seguimientos.'}];
+const FLOW=['nuevo','intento','conversacion','demo','propuesta','alta','ganado'];
+const SI=Object.fromEntries(ST.map((s,i)=>[s.k,s]));
+const TIPO={pet:'Pet shop',vet:'Veterinaria',agro:'Forrajería',grooming:'Peluquería canina'};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const fmtD=s=>{if(!s)return'';const[y,m,d]=s.split('-');return d+'/'+m+'/'+y.slice(2)};
+const MUNI={"Conurbano (24 partidos)":["Almirante Brown","Avellaneda","Berazategui","Esteban Echeverría","Ezeiza","Florencio Varela","General San Martín","Hurlingham","Ituzaingó","José C. Paz","La Matanza","Lanús","Lomas de Zamora","Malvinas Argentinas","Merlo","Moreno","Morón","Quilmes","San Fernando","San Isidro","San Miguel","Tigre","Tres de Febrero","Vicente López"],"Resto AMBA":["Berisso","Brandsen","Campana","Cañuelas","Ensenada","Escobar","Exaltación de la Cruz","General Rodríguez","La Plata","Luján","Marcos Paz","Pilar","Presidente Perón","San Vicente","Zárate"],"CABA":["CABA"]};
+let BASE=[],EXTRA={},CRM={},ABS=new Set(),VER='',cargada=false,crmListo=false,extraListo=false,esAdmin=false,SEL=new Set(),db=null,page=0,fStage='',cur=null;const PER=50;
+const toast=m=>{const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2400)};
+
+$('how').innerHTML=ST.map(s=>`<div><b>${esc(s.l)}</b>${esc(s.d)}</div>`).join('');
+$('fs').innerHTML+=ST.map(s=>`<option value="${s.k}">${esc(s.l)}</option>`).join('');
+$('es').innerHTML=ST.map(s=>`<option value="${s.k}">${esc(s.l)}</option>`).join('');
+
+// Las altas a mano ya incorporadas a la base por una operación masiva (ABS) no se cuentan dos veces.
+const all=()=>BASE.concat(Object.values(EXTRA).filter(p=>!ABS.has(p.i)));
+const st=p=>CRM[p.i]||p.s0||{};
+const stage=p=>st(p).s||'nuevo';
+function reached(p){const s=st(p);let mx=FLOW.indexOf(stage(p));for(const h of s.h||[]){mx=Math.max(mx,FLOW.indexOf(h.to))}return mx}
+
+function filtered(){
+  const q=$('q').value.trim().toLowerCase(),m=$('fm').value,c=$('fc').value,t=$('ft').value,pr=$('fp').value,s=$('fs').value||fStage,td=today();
+  return all().filter(p=>{
+    if(m&&p.m!==m)return false;if(c&&p.c!==c)return false;if(t&&p.t!==t)return false;if(pr&&p.pr!==pr)return false;
+    if(s&&stage(p)!==s)return false;
+    if($('fch').checked&&(p.f||[]).includes('cadena'))return false;
+    const x=st(p);
+    if($('fcon').checked&&!(p.p||p.e||p.w||p.ig||x.t))return false;
+    if($('fdue').checked&&!(x.d&&x.d<=td))return false;
+    if(q){const hay=[p.n,p.a,p.z,p.m,p.p,x.t,x.p,x.n].join(' ').toLowerCase();if(!hay.includes(q))return false}
+    return true}).sort((a,b)=>{const da=st(a).d||'9',dbb=st(b).d||'9';return da<dbb?-1:da>dbb?1:(a.pr<b.pr?-1:a.pr>b.pr?1:a.d-b.d)});
+}
+
+function renderFunnel(){
+  const A=all(),n=A.length,cnt={},rch=FLOW.map(()=>0);
+  for(const p of A){cnt[stage(p)]=(cnt[stage(p)]||0)+1;const r=reached(p);for(let i=0;i<=r;i++)rch[i]++}
+  const mx=Math.max(1,...ST.map(s=>cnt[s.k]||0));
+  $('funnel').innerHTML=ST.map(s=>{const c=cnt[s.k]||0,fi=FLOW.indexOf(s.k);
+    const conv=fi>0&&rch[fi-1]?Math.round(100*rch[fi]/rch[fi-1])+'% del paso anterior':'';
+    const cls=s.k==='ganado'?'won':(fi<0?'lost':'');
+    return `<button class="st ${cls} ${fStage===s.k?'on':''}" data-k="${s.k}" aria-pressed="${fStage===s.k}"><span>${esc(s.l)}</span><span class="bar" style="width:${Math.max(.5,100*c/mx)}%"></span><span class="n"><b>${c.toLocaleString('es-AR')}</b>${conv?`<br><small>${conv}</small>`:''}</span></button>`}).join('');
+  const td=today(),due=A.filter(p=>{const d=st(p).d;return d&&d<=td&&!['ganado','perdido','descartado'].includes(stage(p))}).length;
+  const act=A.filter(p=>!['nuevo','perdido','descartado'].includes(stage(p))).length;
+  $('kpis').innerHTML=`<div class="kpi"><b>${due}</b><span>seguimientos vencidos o para hoy</span></div><div class="kpi"><b>${act}</b><span>comercios en gestión</span></div><div class="kpi"><b>${cnt.ganado||0}</b><span>adheridos a la red</span></div>`;
+  const pa=A.filter(p=>p.pr==='A').length;
+  $('sub').textContent=`${n.toLocaleString('es-AR')} pet shops, veterinarias, forrajerías y peluquerías caninas en CABA y GBA. ${pa} están en la zona piloto (15 km de El Cantón). Tocá una etapa para filtrar.`;
+}
+
+function renderRows(){
+  const L=filtered(),pages=Math.max(1,Math.ceil(L.length/PER));page=Math.min(page,pages-1);
+  $('count').textContent=`${L.length.toLocaleString('es-AR')} comercios con estos filtros`;
+  $('pg').textContent=`Página ${page+1} de ${pages}`;$('prev').disabled=page===0;$('next').disabled=page>=pages-1;
+  const td=today();
+  $('rows').innerHTML=L.slice(page*PER,page*PER+PER).map(p=>{const x=st(p),s=stage(p),sk=SI[s];
+    const cls=s==='ganado'?'won':(FLOW.includes(s)?'':'lost');
+    const prot=CRMNucleo.proteccion(p,x,td).length>0;const tags=(prot?'<span class="tag" title="No se borra en operaciones masivas">protegido</span>':'')+(p.f||[]).map(f=>`<span class="tag">${esc(f)}</span>`).join('')+(p.pr==='A'?'<span class="tag">zona piloto</span>':'');
+    const con=[x.t||p.p,p.e,p.ig?'Instagram':'',p.w?'web':''].filter(Boolean).map(esc).join(' · ');
+    const late=x.d&&x.d<=td&&!['ganado','perdido','descartado'].includes(s);
+    return `<tr data-i="${esc(p.i)}">${esAdmin?`<td class="ck" data-l="Elegir"><input type="checkbox" aria-label="Seleccionar ${esc(p.n||'comercio sin nombre')}"${SEL.has(p.i)?' checked':''}></td>`:''}<td><span class="nm">${esc(p.n||'Sin nombre en el mapa')}</span><br><span class="muted">${[TIPO[p.t]||p.t,p.a].filter(Boolean).map(esc).join(' · ')}</span><br>${tags}</td>
+    <td>${esc(p.m)}${p.z&&p.z!==p.m?'<br><span class="muted">'+esc(p.z)+'</span>':''}</td><td class="muted">${con||'—'}</td>
+    <td class="num">${p.d!=null?esc(p.d.toLocaleString('es-AR'))+' km':''}</td><td><span class="pill ${cls}">${esc(sk.l)}</span>${x.i?`<br><span class="muted">${x.i} intento${x.i>1?'s':''}</span>`:''}</td>
+    <td>${x.d?`<span class="${late?'late':''}">${fmtD(x.d)}</span> `:''}<span class="muted">${esc(x.na||'')}</span></td></tr>`}).join('')||'<tr><td colspan="7" class="muted">Ningún comercio coincide. Probá quitar algún filtro.</td></tr>';
+  const pg=L.slice(page*PER,page*PER+PER),n=pg.filter(p=>SEL.has(p.i)).length;$('ckh').hidden=!esAdmin;$('ckall').checked=n>0&&n===pg.length;$('ckall').indeterminate=n>0&&n<pg.length;
+  $('selbar').hidden=!SEL.size;$('seln').textContent=`${SEL.size.toLocaleString('es-AR')} seleccionado${SEL.size===1?'':'s'}`;
+}
+const render=()=>{renderFunnel();renderRows()};
+
+function openP(p,isNew){
+  cur={p,isNew};const x=st(p);
+  $('newfields').hidden=!isNew;$('dt').textContent=isNew?'Agregar comercio':(p.n||'Sin nombre en el mapa');
+  $('dsub').textContent=isNew?'Se suma al universo y queda guardado.':`${TIPO[p.t]||''} · ${p.m}${p.z&&p.z!==p.m?' · '+p.z:''}${p.a?' · '+p.a:''} · ${p.d!=null?p.d+' km de El Cantón':'sin ubicación'}`;
+  const L=[];
+  if(p.la)L.push(`<a href="https://www.google.com/maps/search/?api=1&query=${p.la},${p.lo}">Ver en el mapa</a>`);
+  const ph=(x.t||p.p||'').replace(/\D/g,'');
+  if(ph.length>=10)L.push(`<a href="https://wa.me/${ph}">WhatsApp</a>`);
+  if(/^https:\/\//.test(p.w||''))L.push(`<a href="${esc(p.w)}">Sitio web</a>`);
+  if(/^https:\/\//.test(p.ig||''))L.push(`<a href="${esc(p.ig)}">Instagram</a>`);
+  const txt=[p.p&&('Tel. '+p.p),p.e&&('Correo '+p.e),p.h&&('Horario '+p.h)].filter(Boolean).map(esc).join(' · ');
+  $('dlinks').innerHTML=L.join('')+(txt?`<span class="muted" style="flex-basis:100%">${txt}</span>`:'');
+  if(isNew){$('xm').innerHTML=munis().map(m=>`<option>${esc(m)}</option>`).join('');['xn','xa','xg'].forEach(k=>$(k).value='')}
+  $('es').value=stage(p);$('ei').value=x.i||0;$('ew').value=x.w||'';$('ewy').value=x.wy||'';$('el').value=x.l||'';$('ec').value=x.c||'';
+  $('ep').value=x.p||'';$('et').value=x.t||p.p||'';$('ed').value=x.d||'';$('ena').value=x.na||'';$('en').value=x.n||'';$('er').value=x.r||'';$('eag').checked=!!x.ag;$('eagu').value=x.agu||'';$('eop').checked=!!x.op;const pt=isNew?[]:CRMNucleo.proteccion(p,x,today());$('eprot').textContent=pt.length?'Protegido de eliminaciones masivas: '+pt.join(', ')+'.':'';$('savemsg').textContent='';
+  $('dh').innerHTML=(x.h||[]).slice().reverse().map(h=>`<li>${esc(h.at)}: ${esc(SI[h.from]?.l||h.from)} → ${esc(SI[h.to]?.l||h.to)}</li>`).join('')||'<li>Sin movimientos todavía.</li>';
+  syncStageFields();$('dlg').showModal();
+}
+function syncStageFields(){const s=$('es').value;$('wonrow').hidden=s!=='ganado';$('lostrow').hidden=!['perdido','descartado'].includes(s)}
+$('es').addEventListener('change',()=>{const s=$('es').value;if(s==='intento'&&cur&&stage(cur.p)!=='intento')$('ei').value=(+$('ei').value||0)+1;syncStageFields()});
+
+const chains={};
+function writeDoc(path,data){const k=path;chains[k]=(chains[k]||Promise.resolve()).then(()=>db.doc(path).set(data));return chains[k]}
+
+async function save(){
+  let {p,isNew}=cur;
+  if(isNew){const n=$('xn').value.trim();if(!n){$('savemsg').textContent='Falta el nombre.';return}
+    p={i:'x-'+Date.now().toString(36),t:$('xt').value,n,m:$('xm').value,z:'',a:$('xa').value.trim(),c:$('xm').value==='CABA'?'CABA':'',p:'',w:'',ig:'',e:'',h:'',la:null,lo:null,d:null,f:['cargado a mano'],pr:'C'};
+    p.c=(BASE.find(b=>b.m===p.m)||{}).c||Object.keys(MUNI).find(c=>MUNI[c].includes(p.m))||'';
+    const g=$('xg').value,mm=g.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/)||g.match(/[@=](-?\d+\.\d+),\s*(-?\d+\.\d+)/);
+    if(mm){const la=+mm[1],lo=+mm[2],r=Math.PI/180,h=Math.sin((la+34.3395)*r/2)**2+Math.cos(la*r)*Math.cos(-34.3395*r)*Math.sin((lo+58.743)*r/2)**2;
+      p.la=la;p.lo=lo;p.d=Math.round(10*2*6371*Math.asin(Math.sqrt(h)))/10;p.pr=p.d<=15?'A':p.d<=35?'B':'C'}}
+  const prev=st(p),from=prev.s||'nuevo',to=$('es').value;
+  if(to==='ganado'&&!$('ew').value){$('savemsg').textContent='Elegí cómo entrega antes de marcarlo adherido.';return}
+  if(['perdido','descartado'].includes(to)&&!$('el').value){$('savemsg').textContent='Elegí el motivo.';return}
+  const h=(prev.h||[]).slice();if(from!==to||isNew)h.push({at:today(),from:isNew?'nuevo':from,to});
+  const x={...prev,s:to,i:+$('ei').value||0,w:$('ew').value,wy:$('ewy').value,l:$('el').value,c:$('ec').value,p:$('ep').value.trim(),t:$('et').value.trim(),d:$('ed').value,na:$('ena').value.trim(),n:$('en').value,r:+$('er').value||0,ag:$('eag').checked,agu:$('eagu').value,op:$('eop').checked,h,u:new Date().toISOString()};
+  CRM[p.i]=x;if(isNew)EXTRA[p.i]=p;render();$('dlg').close();
+  if(!db){toast('Guardado solo en esta pestaña: no hay conexión al almacenamiento');return}
+  try{if(isNew)await writeDoc('extra/'+p.i,p);await writeDoc('crm/'+p.i,x);toast('Guardado')}
+  catch(e){toast(e?.code==='quota_exceeded'?'Se llenó el almacenamiento':'No se pudo guardar. Probá de nuevo.')}
+}
+$('frm').addEventListener('submit',e=>{if(e.submitter?.id==='save'){e.preventDefault();save()}});
+
+$('funnel').addEventListener('click',e=>{const b=e.target.closest('.st');if(!b)return;fStage=fStage===b.dataset.k?'':b.dataset.k;$('fs').value=fStage;page=0;render()});
+$('rows').addEventListener('click',e=>{const ck=e.target.closest('td.ck');if(ck){const b=ck.querySelector('input'),i=ck.parentNode.dataset.i;if(e.target!==b)b.checked=!b.checked;b.checked?SEL.add(i):SEL.delete(i);renderRows();$('rows').querySelector(`tr[data-i="${CSS.escape(i)}"] input`)?.focus();return}const tr=e.target.closest('tr[data-i]');if(!tr)return;const p=all().find(x=>x.i===tr.dataset.i);if(p)openP(p,false)});
+['q','fm','fc','ft','fp','fcon','fdue','fch'].forEach(id=>$(id).addEventListener('input',()=>{page=0;renderRows()}));
+$('fs').addEventListener('input',()=>{fStage=$('fs').value;page=0;render()});
+$('clear').addEventListener('click',()=>{['q','fm','fc','ft','fp','fs'].forEach(k=>$(k).value='');['fcon','fdue','fch'].forEach(k=>$(k).checked=false);fStage='';page=0;render()});
+$('prev').addEventListener('click',()=>{page--;renderRows()});$('next').addEventListener('click',()=>{page++;renderRows()});
+$('ckall').addEventListener('change',()=>{for(const p of filtered().slice(page*PER,page*PER+PER))$('ckall').checked?SEL.add(p.i):SEL.delete(p.i);renderRows()});
+$('selno').addEventListener('click',()=>{SEL.clear();renderRows()});
+$('add').addEventListener('click',()=>openP({i:'',m:'',f:[]},true));
+$('csv').addEventListener('click',async()=>{const cols=['Nombre','Tipo','Municipio','Zona','Dirección','Teléfono','Correo','Web','Instagram','Prioridad','Km El Cantón','Etapa','Intentos','Próximo paso','Fecha','Notas','Mapa'];
+  const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+  const L=filtered().map(p=>{const x=st(p);return[p.n,TIPO[p.t],p.m,p.z,p.a,x.t||p.p,p.e,p.w,p.ig,p.pr,p.d,SI[stage(p)].l,x.i||0,x.na,x.d,x.n,p.la?`https://www.google.com/maps/search/?api=1&query=${p.la},${p.lo}`:''].map(q).join(',')});
+  try{await navigator.clipboard.writeText([cols.map(q).join(','),...L].join('\n'));toast(`Copiados ${L.length} comercios. Pegalos en una planilla.`)}catch{toast('El navegador no dejó copiar')}});
+
+const munis=()=>[...new Set([...Object.values(MUNI).flat(),...BASE.map(b=>b.m)])].sort((a,b)=>a==='CABA'?-1:b==='CABA'?1:a.localeCompare(b,'es'));
+function usarBase(lista,v,abs){
+  BASE=lista;VER=v;ABS=new Set(abs);cargada=true;const ids=new Set(all().map(p=>p.i));for(const i of SEL)if(!ids.has(i))SEL.delete(i);
+  const m=$('fm').value;$('fm').innerHTML='<option value="">Todos los municipios</option>'+munis().map(x=>`<option>${esc(x)}</option>`).join('');$('fm').value=m;render();
+  dispatchEvent(new Event('crm-base'));
+}
+// Hasta la primera operación masiva la lista es prospectos.json; después manda la versión guardada.
+async function usarOriginal(){try{const r=await fetch('prospectos.json');if(!r.ok)throw 0;usarBase(await r.json(),'',[]);return true}catch{$('sub').textContent='No se pudo cargar el universo de prospectos. Recargá la página.';return false}}
+let turno=0;
+async function usarPuntero(v){
+  const t=++turno;if(cargada&&v===VER)return;
+  if(!v){await usarOriginal();return}
+  for(let k=0;k<3;k++){try{const r=await CRMAlmacen.leerVersion(db,v);if(t===turno)usarBase(r.lista,v,r.absorbidos);return}catch{if(t!==turno)return;await new Promise(z=>setTimeout(z,1500))}}
+  const n=$('dbnote');n.hidden=false;n.textContent='No se pudo leer la lista de comercios guardada. Recargá la página.';if(!cargada)$('sub').textContent='La lista de comercios no está disponible en este momento.';
+}
+
+(async()=>{
+  const note=$('dbnote'),c=window.claude;
+  db=await Promise.resolve(c?.use?.('db')).catch(()=>null)||null;
+  if(!db){note.hidden=false;note.textContent='Esta vista no puede guardar cambios (sesión no iniciada o sin permiso de edición). Ves la lista original, que puede estar desactualizada.';usarOriginal();return}
+  const user=await Promise.resolve(c.use('user')).catch(()=>null);
+  esAdmin=(await user?.canEdit())??false;
+  const timer=setTimeout(()=>{note.hidden=false;note.textContent='Todavía no llegan los datos guardados. Lo que ves puede estar desactualizado.';if(!cargada)$('sub').textContent='Esperando la lista de comercios…'},10000);
+  const listo=()=>{if(crmListo&&extraListo&&cargada){clearTimeout(timer);if(/^Todavía/.test(note.textContent))note.hidden=true;dispatchEvent(new Event('crm-base'))}};
+  const falla=()=>{clearTimeout(timer);note.hidden=false;note.textContent='No se pudieron leer los datos guardados. Recargá la página.'};
+  db.doc('base/actual').onSnapshot(s=>{if(s.metadata.fromCache||s.metadata.hasPendingWrites)return;usarPuntero(s.exists?s.data().v:'').then(listo)},falla);
+  db.collection('crm').onSnapshot(s=>{CRM={};for(const d of s.docs)CRM[d.id]=d.data();crmListo=!s.metadata.fromCache;if(cargada)render();listo()},()=>{crmListo=false;falla()});
+  db.collection('extra').onSnapshot(s=>{EXTRA={};for(const d of s.docs){const v=d.data();if(v&&typeof v.i==='string')EXTRA[d.id]=v}extraListo=!s.metadata.fromCache;if(cargada)render();listo()},()=>{extraListo=false;falla()});
+  window.CRMApp={$,esc,toast,today,all,st,filtered,render,SEL,user,db,munis,MUNI,get crm(){return CRM},get ver(){return VER},get absorbidos(){return[...new Set([...ABS,...Object.keys(EXTRA)])]},get listo(){return cargada&&crmListo&&extraListo},get admin(){return esAdmin},usarPuntero,
+    filtros:()=>[['q','Búsqueda'],['fm','Municipio'],['fc','Cordón'],['ft','Tipo'],['fp','Prioridad'],['fs','Etapa']].filter(([k])=>$(k).value.trim()).map(([k,l])=>`${l}: ${$(k).selectedOptions?.[0].textContent||$(k).value.trim()}`).concat([['fcon','con dato de contacto'],['fdue','seguimiento vencido o para hoy'],['fch','sin cadenas']].filter(([k])=>$(k).checked).map(x=>x[1]))};
+  dispatchEvent(new Event('crm-app'));
+})();
+
+// Si se publica una versión nueva de la página, los filtros y la ficha abierta no se pierden.
+{const h=window.claude?.hot,FI=['q','fm','fc','ft','fp','fs','fcon','fdue','fch'],EF=['es','ei','ew','ewy','el','ec','ep','et','ed','ena','en','er','eag','eagu','eop'],v=e=>e.type==='checkbox'?e.checked:e.value,pon=(k,x)=>{const e=$(k);if(e.type==='checkbox')e.checked=x;else e.value=x},toma=a=>Object.fromEntries(a.map(k=>[k,v($(k))]));
+h?.snapshot?.(()=>({f:toma(FI),p:$('dlg').open&&cur&&!cur.isNew?{i:cur.p.i,v:toma(EF)}:null}));
+h?.ready?.(d=>{if(!d?.f)return;addEventListener('crm-base',()=>{for(const k of FI)pon(k,d.f[k]);fStage=$('fs').value;render();const p=d.p&&all().find(x=>x.i===d.p.i);if(p){openP(p,false);for(const k of EF)pon(k,d.p.v[k]);syncStageFields()}},{once:true})})}
+}
+</script>
+<script src="administracion.js"></script>
+</body>
+</html>

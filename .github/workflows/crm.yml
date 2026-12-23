@@ -1,0 +1,22 @@
+name: CRM
+
+on:
+  push:
+    branches: [main]
+    paths: ['crm/**', '.github/workflows/crm.yml']
+  pull_request:
+    paths: ['crm/**', '.github/workflows/crm.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+        working-directory: crm
